@@ -135,6 +135,20 @@ mod ffi {
             flags: c_uint,
             size: *mut MediaSize,
         ) -> c_int;
+        pub fn cupsGetDestMediaCount(
+            http: *mut Http,
+            dest: *mut Dest,
+            info: *mut DestInfo,
+            flags: c_uint,
+        ) -> c_int;
+        pub fn cupsGetDestMediaByIndex(
+            http: *mut Http,
+            dest: *mut Dest,
+            info: *mut DestInfo,
+            index: c_int,
+            flags: c_uint,
+            size: *mut MediaSize,
+        ) -> c_int;
         pub fn cupsGetDestMediaByName(
             http: *mut Http,
             dest: *mut Dest,
@@ -661,6 +675,20 @@ impl Destination {
         })
     }
 
+    /// Every paper the queue offers.
+    pub fn all_media(&self) -> Vec<Media> {
+        let (dest, info) = (self.dest.as_ptr(), self.info.as_ptr());
+        // SAFETY: `self` keeps both pointers alive.
+        let count = unsafe { ffi::cupsGetDestMediaCount(null_mut(), dest, info, 0) };
+        (0..count)
+            .filter_map(|index| {
+                self.media(|dest, info, size| unsafe {
+                    ffi::cupsGetDestMediaByIndex(null_mut(), dest, info, index, 0, size)
+                })
+            })
+            .collect()
+    }
+
     pub fn media_by_name(&self, name: &str) -> Option<Media> {
         let name = c_string(name).ok()?;
         self.media(|dest, info, size| unsafe {
@@ -721,7 +749,7 @@ pub fn submit_pdf(
 ) -> Result<i32> {
     disable_password_prompt();
     let printer = c_string(printer)?;
-    let title = c_string(title)?;
+    let title = c_string(shorten(title))?;
     let mut list = OptionList::default();
     for (name, value) in options {
         list.add(name, value)?;
@@ -837,6 +865,15 @@ fn text(pointer: *const c_char) -> Option<String> {
     })
 }
 
+/// CUPS rejects jobs whose name is longer than 255 bytes.
+fn shorten(title: &str) -> &str {
+    let mut end = title.len().min(255);
+    while !title.is_char_boundary(end) {
+        end -= 1;
+    }
+    &title[..end]
+}
+
 fn c_string(value: &str) -> Result<CString> {
     CString::new(value)
         .map_err(|_| Error::InvalidInput("text must not contain a NUL character".into()))
@@ -844,4 +881,16 @@ fn c_string(value: &str) -> Result<CString> {
 
 fn out_of_memory() -> Error {
     Error::CommandFailed("CUPS could not allocate a request".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shortens_titles_between_characters() {
+        assert_eq!(shorten("struk"), "struk");
+        // Each character takes two bytes, so 255 falls inside one.
+        assert_eq!(shorten(&"\u{e9}".repeat(200)).len(), 254);
+    }
 }

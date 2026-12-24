@@ -8,15 +8,23 @@ use crate::{Error, Result};
 /// Page sides closer than this (in points) count as equal, so that rounding in
 /// a square label never triggers a rotation.
 const SQUARE_TOLERANCE: f64 = 1.0;
+const POINTS_PER_MILLIMETER: f64 = 72.0 / 25.4;
+/// Longest accepted paper side in millimeters.
+const MAX_PAPER_SIDE: f64 = 5000.0;
+const MAX_SCALE_PERCENT: f64 = 1000.0;
 
 /// Print settings parsed from the comma-separated string built by `guest-js`.
 ///
 /// `None` means the setting was not given and the printer default applies.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct PrintSettings {
     pub ranges: Vec<PageRange>,
     pub subset: Option<PageSubset>,
+    /// Print the selected pages last to first.
+    pub reverse: bool,
     pub paper: Option<Paper>,
+    /// Kind of paper (plain, photo, labels), exactly as the caller wrote it.
+    pub media_type: Option<String>,
     pub duplex: Option<Duplex>,
     pub scale: Scale,
     pub orientation: Option<Orientation>,
@@ -25,7 +33,40 @@ pub struct PrintSettings {
     /// Tray number or name, exactly as the caller wrote it.
     pub tray: Option<String>,
     pub center: bool,
+    /// Turn pages whose orientation differs from the paper.
+    pub auto_rotate: bool,
+    /// Moves the content right and down, in points.
+    pub offset: Offset,
+    pub pages_per_sheet: PagesPerSheet,
+    pub quality: Option<Quality>,
     pub copies: Copies,
+    /// Name of the job in the print queue.
+    pub title: Option<String>,
+}
+
+impl Default for PrintSettings {
+    fn default() -> Self {
+        Self {
+            ranges: Vec::new(),
+            subset: None,
+            reverse: false,
+            paper: None,
+            media_type: None,
+            duplex: None,
+            scale: Scale::default(),
+            orientation: None,
+            color: None,
+            collate: None,
+            tray: None,
+            center: false,
+            auto_rotate: true,
+            offset: Offset::default(),
+            pages_per_sheet: PagesPerSheet::default(),
+            quality: None,
+            copies: Copies::default(),
+            title: None,
+        }
+    }
 }
 
 /// Inclusive, 1-based page range. `from > to` prints in descending order.
@@ -41,7 +82,7 @@ pub enum PageSubset {
     Even,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Paper {
     A2,
     A3,
@@ -52,6 +93,11 @@ pub enum Paper {
     Legal,
     Tabloid,
     Statement,
+    /// Size in millimeters, as the paper is fed.
+    Custom {
+        width: f64,
+        height: f64,
+    },
     /// A name or number that only the printer driver can resolve.
     Named(String),
 }
@@ -63,9 +109,11 @@ pub enum Duplex {
     ShortEdge,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub enum Scale {
     None,
+    /// Factor of the original size, 1.0 being the same as `None`.
+    Factor(f64),
     #[default]
     Shrink,
     Fit,
@@ -82,6 +130,50 @@ pub enum Orientation {
 pub enum ColorMode {
     Color,
     Monochrome,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Quality {
+    Draft,
+    Normal,
+    High,
+}
+
+/// Distance in points; negative values move left and up.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Offset {
+    pub x: f64,
+    pub y: f64,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PagesPerSheet {
+    #[default]
+    One,
+    Two,
+    Four,
+    Six,
+    Nine,
+    Sixteen,
+}
+
+impl PagesPerSheet {
+    pub fn get(self) -> usize {
+        let (columns, rows) = self.portrait_grid();
+        columns * rows
+    }
+
+    /// Columns and rows on a portrait sheet; a landscape sheet swaps them.
+    fn portrait_grid(self) -> (usize, usize) {
+        match self {
+            Self::One => (1, 1),
+            Self::Two => (1, 2),
+            Self::Four => (2, 2),
+            Self::Six => (2, 3),
+            Self::Nine => (3, 3),
+            Self::Sixteen => (4, 4),
+        }
+    }
 }
 
 /// Number of copies, always between 1 and `i16::MAX` (the Windows limit).
@@ -102,8 +194,8 @@ impl Default for Copies {
 
 impl PrintSettings {
     /// Parses the settings string. Unknown tokens are ignored and the last of
-    /// several conflicting tokens wins. Malformed page ranges and copy counts
-    /// are errors, because ignoring them would print the wrong pages.
+    /// several conflicting tokens wins. Malformed numbers are errors, because
+    /// ignoring them would print something else than requested.
     pub fn parse(settings: &str) -> Result<Self> {
         let settings = settings.trim();
         let settings = settings.strip_prefix("-print-settings").unwrap_or(settings);
@@ -118,9 +210,17 @@ impl PrintSettings {
     fn apply(&mut self, token: &str) -> Result<()> {
         if let Some((key, value)) = token.split_once('=') {
             let value = value.trim();
+            let text = || (!value.is_empty()).then(|| value.to_owned());
             match key.trim().to_ascii_lowercase().as_str() {
-                "paper" => self.paper = parse_paper(value),
-                "bin" => self.tray = (!value.is_empty()).then(|| value.to_owned()),
+                "paper" => self.paper = parse_paper(value)?,
+                "bin" => self.tray = text(),
+                "type" => self.media_type = text(),
+                "scale" => self.scale = parse_scale(value)?,
+                "offset-x" => self.offset.x = parse_offset(value)?,
+                "offset-y" => self.offset.y = parse_offset(value)?,
+                "nup" => self.pages_per_sheet = parse_pages_per_sheet(value)?,
+                "quality" => self.quality = parse_quality(value)?,
+                "title" => self.title = parse_title(value),
                 _ => {}
             }
             return Ok(());
@@ -144,6 +244,8 @@ impl PrintSettings {
             "collate" => self.collate = Some(true),
             "nocollate" => self.collate = Some(false),
             "center" => self.center = true,
+            "norotate" => self.auto_rotate = false,
+            "reverse" => self.reverse = true,
             _ => {
                 if let Some(count) = token.strip_suffix('x').filter(|count| is_digits(count)) {
                     self.copies = parse_copies(count)?;
@@ -193,6 +295,9 @@ impl PrintSettings {
                 "the print settings select no page of this {page_count}-page document"
             )));
         }
+        if self.reverse {
+            pages.reverse();
+        }
         Ok(pages)
     }
 }
@@ -225,7 +330,29 @@ pub struct Sheet {
 pub enum Rotation {
     None,
     Clockwise90,
+    Clockwise180,
     Clockwise270,
+}
+
+impl Rotation {
+    pub fn degrees(self) -> u16 {
+        match self {
+            Self::None => 0,
+            Self::Clockwise90 => 90,
+            Self::Clockwise180 => 180,
+            Self::Clockwise270 => 270,
+        }
+    }
+
+    /// Both rotations, one after the other.
+    pub fn then(self, next: Self) -> Self {
+        match (self.degrees() + next.degrees()) % 360 {
+            90 => Self::Clockwise90,
+            180 => Self::Clockwise180,
+            270 => Self::Clockwise270,
+            _ => Self::None,
+        }
+    }
 }
 
 /// Where a page goes. `area` is what the page covers after `rotation`.
@@ -235,47 +362,195 @@ pub struct Placement {
     pub rotation: Rotation,
 }
 
-/// Places a page on a sheet. `page` is the visible page size, with the
-/// document's own `/Rotate` entry already applied.
-pub fn place_page(page: Size, sheet: &Sheet, scale: Scale, center: bool) -> Result<Placement> {
+impl Placement {
+    /// Follows a sheet that is turned clockwise and becomes `width` wide.
+    pub fn turned_clockwise(self, width: f64) -> Self {
+        let Area { x, y, .. } = self.area;
+        Self {
+            area: Area {
+                x: width - y - self.area.height,
+                y: x,
+                width: self.area.height,
+                height: self.area.width,
+            },
+            rotation: self.rotation.then(Rotation::Clockwise90),
+        }
+    }
+
+    /// Follows a sheet that is turned counterclockwise and becomes `height`
+    /// high.
+    pub fn turned_counterclockwise(self, height: f64) -> Self {
+        let Area { x, y, .. } = self.area;
+        Self {
+            area: Area {
+                x: y,
+                y: height - x - self.area.width,
+                width: self.area.height,
+                height: self.area.width,
+            },
+            rotation: self.rotation.then(Rotation::Clockwise270),
+        }
+    }
+}
+
+/// Places up to `settings.pages_per_sheet` pages on one sheet. Page sizes are
+/// the visible ones, with the document's own `/Rotate` entry already applied.
+pub fn place_pages(
+    pages: &[Size],
+    sheet: &Sheet,
+    settings: &PrintSettings,
+) -> Result<Vec<Placement>> {
+    let mut placements = if settings.pages_per_sheet == PagesPerSheet::One {
+        pages
+            .iter()
+            .map(|page| {
+                place_page(
+                    *page,
+                    sheet,
+                    settings.scale,
+                    settings.center,
+                    settings.auto_rotate,
+                )
+            })
+            .collect::<Result<Vec<_>>>()?
+    } else {
+        place_in_grid(pages, sheet, settings)?
+    };
+    for placement in &mut placements {
+        placement.area.x += settings.offset.x;
+        placement.area.y += settings.offset.y;
+    }
+    Ok(placements)
+}
+
+/// Fills a grid row by row, in reading order. The whole grid is turned when
+/// that makes its cells match the orientation of the pages, so two portrait
+/// pages end up side by side.
+fn place_in_grid(
+    pages: &[Size],
+    sheet: &Sheet,
+    settings: &PrintSettings,
+) -> Result<Vec<Placement>> {
+    require_positive(sheet.size.width, sheet.size.height, "paper")?;
+    let printable = sheet.printable;
+    require_positive(printable.width, printable.height, "printable area")?;
+
+    let sheet_is_landscape = is_landscape(sheet.size) == Some(true);
+    let cell = |landscape: bool| {
+        let (columns, rows) = grid(settings.pages_per_sheet, landscape);
+        let (width, height) = if landscape == sheet_is_landscape {
+            (printable.width, printable.height)
+        } else {
+            (printable.height, printable.width)
+        };
+        Size {
+            width: width / columns as f64,
+            height: height / rows as f64,
+        }
+    };
+    let wanted = pages.first().copied().and_then(is_landscape);
+    let matches = |landscape: bool| is_landscape(cell(landscape)) == wanted;
+    let turn = settings.auto_rotate
+        && wanted.is_some()
+        && !matches(sheet_is_landscape)
+        && matches(!sheet_is_landscape);
+
+    let landscape = sheet_is_landscape != turn;
+    let (columns, _) = grid(settings.pages_per_sheet, landscape);
+    let cell = cell(landscape);
+    // Pages have to fit their cell, so an unscaled page may still shrink.
+    let scale = match settings.scale {
+        Scale::Fit | Scale::Stretch => settings.scale,
+        Scale::None | Scale::Factor(_) | Scale::Shrink => Scale::Shrink,
+    };
+    pages
+        .iter()
+        .enumerate()
+        .map(|(index, page)| {
+            let area = Area {
+                x: (index % columns) as f64 * cell.width,
+                y: (index / columns) as f64 * cell.height,
+                width: cell.width,
+                height: cell.height,
+            };
+            let cell = Sheet {
+                size: cell,
+                printable: area,
+            };
+            // Positions are relative to the printable area until here.
+            let mut placement = place_page(*page, &cell, scale, false, settings.auto_rotate)?;
+            if turn && sheet_is_landscape {
+                placement = placement.turned_clockwise(printable.width);
+            } else if turn {
+                placement = placement.turned_counterclockwise(printable.height);
+            }
+            placement.area.x += printable.x;
+            placement.area.y += printable.y;
+            Ok(placement)
+        })
+        .collect()
+}
+
+fn grid(pages: PagesPerSheet, landscape: bool) -> (usize, usize) {
+    let (columns, rows) = pages.portrait_grid();
+    if landscape {
+        (rows, columns)
+    } else {
+        (columns, rows)
+    }
+}
+
+fn place_page(
+    page: Size,
+    sheet: &Sheet,
+    scale: Scale,
+    center: bool,
+    auto_rotate: bool,
+) -> Result<Placement> {
     require_positive(page.width, page.height, "PDF page")?;
     require_positive(sheet.size.width, sheet.size.height, "paper")?;
     let printable = sheet.printable;
     require_positive(printable.width, printable.height, "printable area")?;
 
     let rotation = match (is_landscape(page), is_landscape(sheet.size)) {
+        _ if !auto_rotate => Rotation::None,
         (Some(true), Some(false)) => Rotation::Clockwise270,
         (Some(false), Some(true)) => Rotation::Clockwise90,
         _ => Rotation::None,
     };
     let page = match rotation {
-        Rotation::None => page,
+        Rotation::None | Rotation::Clockwise180 => page,
         Rotation::Clockwise90 | Rotation::Clockwise270 => Size {
             width: page.height,
             height: page.width,
         },
     };
 
-    let fit = (printable.width / page.width).min(printable.height / page.height);
-    let area = match scale {
-        // Unscaled pages start at the corner of the physical sheet, not of the
-        // printable area, so labels and receipts land where they were designed.
-        Scale::None if center => centered(
-            page,
-            1.0,
-            Area {
+    // Pages with a fixed scale start at the corner of the physical sheet, not
+    // of the printable area, so labels and receipts land where they were
+    // designed.
+    let fixed = |zoom: f64| {
+        if center {
+            let whole = Area {
                 x: 0.0,
                 y: 0.0,
                 width: sheet.size.width,
                 height: sheet.size.height,
-            },
-        ),
-        Scale::None => Area {
-            x: 0.0,
-            y: 0.0,
-            width: page.width,
-            height: page.height,
-        },
+            };
+            centered(page, zoom, whole)
+        } else {
+            Area {
+                x: 0.0,
+                y: 0.0,
+                width: page.width * zoom,
+                height: page.height * zoom,
+            }
+        }
+    };
+    let fit = (printable.width / page.width).min(printable.height / page.height);
+    let area = match scale {
+        Scale::None => fixed(1.0),
+        Scale::Factor(zoom) => fixed(zoom),
         Scale::Shrink => centered(page, fit.min(1.0), printable),
         Scale::Fit => centered(page, fit, printable),
         Scale::Stretch => printable,
@@ -311,9 +586,10 @@ fn require_positive(width: f64, height: f64, label: &str) -> Result<()> {
     }
 }
 
-fn parse_paper(value: &str) -> Option<Paper> {
-    Some(match value.to_ascii_lowercase().as_str() {
-        "" | "auto" => return None,
+fn parse_paper(value: &str) -> Result<Option<Paper>> {
+    let lowercase = value.to_ascii_lowercase();
+    Ok(Some(match lowercase.as_str() {
+        "" | "auto" => return Ok(None),
         "a2" => Paper::A2,
         "a3" => Paper::A3,
         "a4" => Paper::A4,
@@ -323,8 +599,99 @@ fn parse_paper(value: &str) -> Option<Paper> {
         "legal" => Paper::Legal,
         "tabloid" => Paper::Tabloid,
         "statement" => Paper::Statement,
-        _ => Paper::Named(value.to_owned()),
+        // Only a plain `80x200mm` is a size; anything else is a driver name.
+        size => match size
+            .strip_suffix("mm")
+            .and_then(|size| size.split_once('x'))
+            .and_then(|(width, height)| Some((number(width)?, number(height)?)))
+        {
+            Some((width, height)) => {
+                let valid = |side: f64| side > 0.0 && side <= MAX_PAPER_SIDE;
+                if !valid(width) || !valid(height) {
+                    return Err(invalid("paper size", value));
+                }
+                Paper::Custom { width, height }
+            }
+            None => Paper::Named(value.to_owned()),
+        },
+    }))
+}
+
+/// Accepts a percentage, with or without the sign.
+fn parse_scale(value: &str) -> Result<Scale> {
+    number(value.strip_suffix('%').unwrap_or(value))
+        .filter(|percent| *percent > 0.0 && *percent <= MAX_SCALE_PERCENT)
+        .map(|percent| Scale::Factor(percent / 100.0))
+        .ok_or_else(|| invalid("scale", value))
+}
+
+/// Converts millimeters to points.
+fn parse_offset(value: &str) -> Result<f64> {
+    number(value)
+        .filter(|offset| offset.abs() <= MAX_PAPER_SIDE)
+        .map(|offset| offset * POINTS_PER_MILLIMETER)
+        .ok_or_else(|| invalid("offset", value))
+}
+
+fn parse_pages_per_sheet(value: &str) -> Result<PagesPerSheet> {
+    Ok(match value {
+        "1" => PagesPerSheet::One,
+        "2" => PagesPerSheet::Two,
+        "4" => PagesPerSheet::Four,
+        "6" => PagesPerSheet::Six,
+        "9" => PagesPerSheet::Nine,
+        "16" => PagesPerSheet::Sixteen,
+        _ => return Err(invalid("number of pages per sheet", value)),
     })
+}
+
+fn parse_quality(value: &str) -> Result<Option<Quality>> {
+    Ok(Some(match value.to_ascii_lowercase().as_str() {
+        "" => return Ok(None),
+        "draft" => Quality::Draft,
+        "normal" => Quality::Normal,
+        "high" => Quality::High,
+        _ => return Err(invalid("print quality", value)),
+    }))
+}
+
+/// Titles are percent-encoded, because they may contain commas.
+fn parse_title(value: &str) -> Option<String> {
+    let mut bytes = Vec::with_capacity(value.len());
+    let mut rest = value.as_bytes();
+    while let [first, tail @ ..] = rest {
+        let escaped = tail
+            .get(..2)
+            .filter(|digits| *first == b'%' && digits.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|digits| std::str::from_utf8(digits).ok())
+            .and_then(|digits| u8::from_str_radix(digits, 16).ok());
+        match escaped {
+            Some(byte) => {
+                bytes.push(byte);
+                rest = &tail[2..];
+            }
+            None => {
+                bytes.push(*first);
+                rest = tail;
+            }
+        }
+    }
+    let title = String::from_utf8_lossy(&bytes).trim().to_owned();
+    (!title.is_empty()).then_some(title)
+}
+
+/// Unlike `f64::from_str`, rejects `inf`, `nan`, and exponents.
+fn number(value: &str) -> Option<f64> {
+    let plain = |byte: u8| byte.is_ascii_digit() || b"+-.".contains(&byte);
+    value
+        .bytes()
+        .all(plain)
+        .then(|| value.parse().ok())
+        .flatten()
+}
+
+fn invalid(what: &str, value: &str) -> Error {
+    Error::InvalidInput(format!("invalid {what}: {value}"))
 }
 
 fn parse_copies(count: &str) -> Result<Copies> {
@@ -333,14 +700,14 @@ fn parse_copies(count: &str) -> Result<Copies> {
         .ok()
         .filter(|count| (1..=i16::MAX as u16).contains(count))
         .map(Copies)
-        .ok_or_else(|| Error::InvalidInput(format!("invalid number of copies: {count}")))
+        .ok_or_else(|| invalid("number of copies", count))
 }
 
 fn parse_range(token: &str) -> Result<PageRange> {
     let (from, to) = token.split_once('-').unwrap_or((token, token));
     match (parse_page(from), parse_page(to)) {
         (Some(from), Some(to)) => Ok(PageRange { from, to }),
-        _ => Err(Error::InvalidInput(format!("invalid page range: {token}"))),
+        _ => Err(invalid("page range", token)),
     }
 }
 
@@ -383,7 +750,7 @@ mod tests {
     }
 
     fn place(page: Size, sheet: &Sheet, scale: Scale) -> Placement {
-        place_page(page, sheet, scale, false).unwrap()
+        place_page(page, sheet, scale, false, true).unwrap()
     }
 
     fn assert_area(actual: Area, x: f64, y: f64, width: f64, height: f64) {
@@ -510,7 +877,7 @@ mod tests {
         assert_eq!(placement.rotation, Rotation::None);
         assert_area(placement.area, 0.0, 0.0, 200.0, 400.0);
 
-        let centered = place_page(receipt, &sheet(595.0, 842.0), Scale::None, true).unwrap();
+        let centered = place_page(receipt, &sheet(595.0, 842.0), Scale::None, true, true).unwrap();
         assert_area(centered.area, 197.5, 221.0, 200.0, 400.0);
     }
 
@@ -598,9 +965,177 @@ mod tests {
                 width,
                 height: 100.0,
             };
-            assert!(place_page(page, &valid, Scale::Fit, false).is_err());
+            assert!(place_page(page, &valid, Scale::Fit, false, true).is_err());
         }
         // Margins larger than the paper leave nothing to print on.
-        assert!(place_page(A4, &sheet(15.0, 842.0), Scale::Fit, false).is_err());
+        assert!(place_page(A4, &sheet(15.0, 842.0), Scale::Fit, false, true).is_err());
+    }
+
+    #[test]
+    fn parses_the_extended_options() {
+        let settings = parse(
+            "paper=80x200.5mm,type=Labels,scale=75,offset-x=25.4,offset-y=-12.7,nup=4,quality=HIGH,norotate,reverse,title=Struk%20%231%2C%20kasir",
+        );
+        assert_eq!(
+            settings.paper,
+            Some(Paper::Custom {
+                width: 80.0,
+                height: 200.5
+            })
+        );
+        assert_eq!(settings.media_type.as_deref(), Some("Labels"));
+        assert_eq!(settings.scale, Scale::Factor(0.75));
+        assert!((settings.offset.x - 72.0).abs() < 1e-9);
+        assert!((settings.offset.y + 36.0).abs() < 1e-9);
+        assert_eq!(settings.pages_per_sheet.get(), 4);
+        assert_eq!(settings.quality, Some(Quality::High));
+        assert!(!settings.auto_rotate && settings.reverse);
+        assert_eq!(settings.title.as_deref(), Some("Struk #1, kasir"));
+    }
+
+    #[test]
+    fn rejects_malformed_extended_options() {
+        for settings in [
+            "paper=0x200mm",
+            "paper=80x99999mm",
+            "scale=0",
+            "scale=-5",
+            "scale=nan",
+            "scale=1001",
+            "offset-x=abc",
+            "offset-y=1e9",
+            "nup=3",
+            "quality=best",
+        ] {
+            assert!(PrintSettings::parse(settings).is_err(), "{settings}");
+        }
+    }
+
+    #[test]
+    fn decodes_titles_leniently() {
+        assert_eq!(parse("title=100%").title.as_deref(), Some("100%"));
+        assert_eq!(parse("title=%zz%C3%A9").title.as_deref(), Some("%zz\u{e9}"));
+        assert_eq!(parse("title=%20").title, None);
+    }
+
+    #[test]
+    fn reverses_the_final_order() {
+        assert_eq!(pages("reverse", 3), [3, 2, 1]);
+        assert_eq!(pages("1-4,even,reverse", 4), [4, 2]);
+    }
+
+    fn place_all(count: usize, page: Size, sheet: &Sheet, settings: &str) -> Vec<Placement> {
+        place_pages(&vec![page; count], sheet, &parse(settings)).unwrap()
+    }
+
+    #[test]
+    fn scales_by_percentage_and_moves_by_offset() {
+        let page = Size {
+            width: 200.0,
+            height: 300.0,
+        };
+        let sheet = sheet(420.0, 640.0);
+        let placed = place_all(1, page, &sheet, "scale=50,offset-x=25.4,offset-y=-25.4");
+        assert_area(placed[0].area, 72.0, -72.0, 100.0, 150.0);
+        let placed = place_all(1, page, &sheet, "scale=50,center");
+        assert_area(placed[0].area, 160.0, 245.0, 100.0, 150.0);
+    }
+
+    #[test]
+    fn norotate_keeps_wide_receipts_upright() {
+        let page = Size {
+            width: 200.0,
+            height: 100.0,
+        };
+        let placed = place_all(1, page, &sheet(227.0, 800.0), "noscale,norotate");
+        assert_eq!(placed[0].rotation, Rotation::None);
+        assert_area(placed[0].area, 0.0, 0.0, 200.0, 100.0);
+    }
+
+    #[test]
+    fn puts_two_portrait_pages_side_by_side() {
+        // Printable: 400 x 600 at (10, 20). Turned, that is 600 x 400 with two
+        // cells of 300 x 400, which fit 200 x 400 pages without scaling.
+        let page = Size {
+            width: 200.0,
+            height: 400.0,
+        };
+        let placed = place_all(2, page, &sheet(420.0, 640.0), "noscale,nup=2");
+        // The reader turns the sheet clockwise, so the first page is at the
+        // bottom of the portrait sheet.
+        assert_eq!(placed[0].rotation, Rotation::Clockwise270);
+        assert_area(placed[0].area, 10.0, 370.0, 400.0, 200.0);
+        assert_area(placed[1].area, 10.0, 70.0, 400.0, 200.0);
+    }
+
+    #[test]
+    fn stacks_two_landscape_pages_without_turning() {
+        let page = Size {
+            width: 400.0,
+            height: 300.0,
+        };
+        let placed = place_all(2, page, &sheet(420.0, 640.0), "nup=2");
+        assert_eq!(placed[0].rotation, Rotation::None);
+        assert_area(placed[0].area, 10.0, 20.0, 400.0, 300.0);
+        assert_area(placed[1].area, 10.0, 320.0, 400.0, 300.0);
+    }
+
+    #[test]
+    fn fills_four_cells_in_reading_order() {
+        let page = Size {
+            width: 200.0,
+            height: 300.0,
+        };
+        // An incomplete last sheet keeps the same cells.
+        let placed = place_all(3, page, &sheet(420.0, 640.0), "nup=4");
+        assert_area(placed[0].area, 10.0, 20.0, 200.0, 300.0);
+        assert_area(placed[1].area, 210.0, 20.0, 200.0, 300.0);
+        assert_area(placed[2].area, 10.0, 320.0, 200.0, 300.0);
+    }
+
+    #[test]
+    fn grid_never_leaves_the_printable_area() {
+        for sheet in [sheet(420.0, 640.0), sheet(640.0, 420.0)] {
+            for (width, height) in [(595.0, 842.0), (842.0, 595.0), (300.0, 300.0)] {
+                for count in [2, 4, 6, 9, 16] {
+                    for mode in ["noscale", "fit", "stretch", "fit,norotate"] {
+                        let placed = place_all(
+                            count,
+                            Size { width, height },
+                            &sheet,
+                            &format!("nup={count},{mode}"),
+                        );
+                        for Placement { area, .. } in &placed {
+                            let printable = sheet.printable;
+                            assert!(
+                                area.x >= printable.x - 1e-6
+                                    && area.y >= printable.y - 1e-6
+                                    && area.x + area.width <= printable.x + printable.width + 1e-6
+                                    && area.y + area.height
+                                        <= printable.y + printable.height + 1e-6,
+                                "nup={count},{mode}: {area:?}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn turning_a_sheet_back_and_forth_changes_nothing() {
+        let original = Placement {
+            area: Area {
+                x: 5.0,
+                y: 7.0,
+                width: 11.0,
+                height: 13.0,
+            },
+            rotation: Rotation::Clockwise180,
+        };
+        // 100 x 200 becomes 200 x 100 and back.
+        let turned = original.turned_clockwise(200.0);
+        assert_eq!(turned.rotation, Rotation::Clockwise270);
+        assert_eq!(turned.turned_counterclockwise(200.0), original);
     }
 }

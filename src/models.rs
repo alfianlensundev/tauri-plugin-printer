@@ -105,6 +105,29 @@ pub struct PrinterCapabilities {
     pub collate: Option<bool>,
     pub duplexing_mode: Option<String>,
     pub paper_size: Option<String>,
+    pub supports_color: Option<bool>,
+    pub supports_duplex: Option<bool>,
+    /// `None` if the platform cannot tell; the same goes for the other lists.
+    pub supported_papers: Option<Vec<PrinterPaper>>,
+    pub supported_trays: Option<Vec<PrinterChoice>>,
+    pub supported_media_types: Option<Vec<PrinterChoice>>,
+}
+
+/// A paper size offered by a printer. `name` is valid as `paper` setting.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct PrinterPaper {
+    pub name: String,
+    /// Width in millimeters.
+    pub width: f64,
+    /// Height in millimeters.
+    pub height: f64,
+}
+
+/// A tray or media type offered by a printer. `name` is valid as setting.
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct PrinterChoice {
+    pub name: String,
+    pub label: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]

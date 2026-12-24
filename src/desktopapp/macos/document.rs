@@ -15,7 +15,7 @@ use objc2_pdf_kit::{PDFDisplayBox, PDFDocument, PDFPage};
 use super::cups::Media;
 use crate::{
     desktopapp::print_settings::{
-        place_page, Area, Orientation, Placement, PrintSettings, Rotation, Sheet, Size,
+        place_pages, Area, Orientation, Placement, PrintSettings, Sheet, Size,
     },
     Error, Result,
 };
@@ -55,20 +55,32 @@ pub fn prepare(pdf: &[u8], settings: &PrintSettings, media: &Media) -> Result<Ve
         let context = unsafe { CGPDFContextCreate(Some(&consumer), &media_box, None) }
             .ok_or_else(cannot_write)?;
 
-        for number in pages {
+        for numbers in pages.chunks(settings.pages_per_sheet.get()) {
             // Large documents would otherwise keep every page in memory.
             autoreleasepool(|_| {
-                // SAFETY: `select_pages` only returns pages of this document.
-                let page = unsafe { document.pageAtIndex(number as usize - 1) }
-                    .ok_or_else(|| Error::CommandFailed(format!("cannot read page {number}")))?;
-                let visible = visible_size(&page);
-                let placement = place_page(visible, &sheet, settings.scale, settings.center)?;
-                draw(
-                    &page,
-                    &context,
-                    visible,
-                    transform(visible, placement, media.size, landscape),
-                );
+                let pages = numbers
+                    .iter()
+                    .map(|number| {
+                        // SAFETY: `select_pages` only returns existing pages.
+                        unsafe { document.pageAtIndex(*number as usize - 1) }.ok_or_else(|| {
+                            Error::CommandFailed(format!("cannot read page {number}"))
+                        })
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let sizes: Vec<_> = pages.iter().map(|page| visible_size(page)).collect();
+                let placements = place_pages(&sizes, &sheet, settings)?;
+
+                // SAFETY: the context is alive, and the page is always ended.
+                unsafe { CGPDFContextBeginPage(Some(&context), None) };
+                for ((page, size), placement) in pages.iter().zip(sizes).zip(placements) {
+                    let placement = if landscape {
+                        placement.turned_counterclockwise(media.size.height)
+                    } else {
+                        placement
+                    };
+                    draw(page, &context, size, transform(size, placement, media.size));
+                }
+                CGPDFContextEndPage(Some(&context));
                 Ok::<_, Error>(())
             })?;
         }
@@ -78,8 +90,8 @@ pub fn prepare(pdf: &[u8], settings: &PrintSettings, media: &Media) -> Result<Ve
 }
 
 fn draw(page: &PDFPage, context: &CGContext, visible: Size, transform: CGAffineTransform) {
-    // SAFETY: the page and the context are alive, and every graphics state is
-    // restored before the page ends.
+    // SAFETY: the page and the context are alive, and the graphics state is
+    // restored again.
     unsafe {
         // Some annotations, such as buttons and notes, are for the screen only.
         for annotation in page.annotations() {
@@ -87,13 +99,11 @@ fn draw(page: &PDFPage, context: &CGContext, visible: Size, transform: CGAffineT
                 annotation.setShouldDisplay(false);
             }
         }
-        CGPDFContextBeginPage(Some(context), None);
         CGContext::save_g_state(Some(context));
         CGContext::concat_ctm(Some(context), transform);
         CGContext::clip_to_rect(Some(context), rect(visible));
         page.drawWithBox_toContext(PDFDisplayBox::CropBox, context);
         CGContext::restore_g_state(Some(context));
-        CGPDFContextEndPage(Some(context));
     }
 }
 
@@ -144,35 +154,13 @@ fn oriented_sheet(media: &Media, landscape: bool) -> Sheet {
 }
 
 /// Maps the visible page (origin bottom left, y up) onto the physical sheet.
-fn transform(
-    visible: Size,
-    placement: Placement,
-    physical: Size,
-    landscape: bool,
-) -> CGAffineTransform {
-    let degrees = match placement.rotation {
-        Rotation::None => 0,
-        Rotation::Clockwise90 => 90,
-        Rotation::Clockwise270 => 270,
-    };
-    let (area, degrees) = if landscape {
-        // Undo `oriented_sheet` by turning the sheet counterclockwise.
-        let area = Area {
-            x: placement.area.y,
-            y: physical.height - placement.area.x - placement.area.width,
-            width: placement.area.height,
-            height: placement.area.width,
-        };
-        (area, (degrees + 270) % 360)
-    } else {
-        (placement.area, degrees)
-    };
-
+fn transform(visible: Size, placement: Placement, physical: Size) -> CGAffineTransform {
+    let Placement { area, rotation } = placement;
     let left = area.x;
     let bottom = physical.height - area.y - area.height;
     let (right, top) = (left + area.width, bottom + area.height);
     let (page_width, page_height) = (visible.width, visible.height);
-    let (a, b, c, d, tx, ty) = match degrees {
+    let (a, b, c, d, tx, ty) = match rotation.degrees() {
         90 => (
             0.0,
             -area.height / page_width,
@@ -230,6 +218,7 @@ mod tests {
     };
 
     use super::*;
+    use crate::desktopapp::print_settings::Rotation;
 
     /// A page with a red square in its top-left and a blue one in its
     /// bottom-left corner, as seen by a reader that ignores `/Rotate`.
@@ -467,8 +456,9 @@ mod tests {
         let placement = Placement {
             area: sheet.printable,
             rotation: Rotation::None,
-        };
-        let matrix = transform(page, placement, media.size, true);
+        }
+        .turned_counterclockwise(media.size.height);
+        let matrix = transform(page, placement, media.size);
         let map = |x: f64, y: f64| {
             (
                 matrix.a * x + matrix.c * y + matrix.tx,
@@ -493,6 +483,43 @@ mod tests {
         assert_eq!(page_count(&output), 2);
         assert_eq!(render(&output, 1).at(50, 50), "blue");
         assert_eq!(render(&output, 2).at(50, 50), "green");
+    }
+
+    #[test]
+    fn puts_several_pages_on_one_sheet() {
+        let pdf = sample(&[
+            (PORTRAIT, "1 0 0 rg 0 0 100 200 re f"),
+            (PORTRAIT, "0 1 0 rg 0 0 100 200 re f"),
+            (PORTRAIT, "0 0 1 rg 0 0 100 200 re f"),
+        ]);
+        // Printable area: 200 x 400 at (10, 20).
+        let output = prepared(&pdf, "nup=4", &media(220., 440.));
+        assert_eq!(page_count(&output), 1);
+        let page = render(&output, 1);
+        assert_eq!(page.at(60, 120), "red");
+        assert_eq!(page.at(160, 120), "green");
+        assert_eq!(page.at(60, 320), "blue");
+        assert_eq!(page.at(160, 320), "white");
+
+        let output = prepared(&pdf, "nup=2,noscale", &media(320., 440.));
+        assert_eq!(page_count(&output), 2);
+        let page = render(&output, 1);
+        // Turned clockwise by the reader, red is left and green right.
+        assert_eq!(page.at(160, 320), "red");
+        assert_eq!(page.at(160, 120), "green");
+    }
+
+    #[test]
+    fn offset_moves_the_page() {
+        let output = prepared(
+            &sample(&[(PORTRAIT, CORNERS)]),
+            "scale=50,offset-x=25.4,offset-y=12.7",
+            &media(300., 400.),
+        );
+        let page = render(&output, 1);
+        assert_eq!(page.at(75, 39), "red");
+        assert_eq!(page.at(69, 39), "white");
+        assert_eq!(page.at(75, 48), "white");
     }
 
     #[test]

@@ -11,9 +11,12 @@ use sysinfo::System;
 use self::cups::{Attributes, Destination, Group, Media, Operation, Request};
 use super::{
     input::{decode_id, require_non_empty, validate_job_id, validate_pdf_bytes},
-    print_settings::{ColorMode, Duplex, Paper, PrintSettings},
+    print_settings::{ColorMode, Duplex, Paper, PrintSettings, Quality},
 };
-use crate::{Error, PrintJob, PrintResult, PrinterCapabilities, PrinterItem, Result};
+use crate::{
+    Error, PrintJob, PrintResult, PrinterCapabilities, PrinterChoice, PrinterItem, PrinterPaper,
+    Result,
+};
 
 const PRINTER_ATTRIBUTES: &[&CStr] = &[
     c"color-supported",
@@ -101,7 +104,23 @@ pub fn set_default_printer(name: &str) -> Result<PrinterItem> {
 }
 
 pub fn get_printer_capabilities(name: &str) -> Result<PrinterCapabilities> {
-    Ok(printer_capabilities(name, &printer_attributes(name)?))
+    let mut capabilities = printer_capabilities(name, &printer_attributes(name)?);
+    let destination = Destination::open(name)?;
+    capabilities.supports_duplex = Some(destination.supports(c"sides", c"two-sided-long-edge"));
+    capabilities.supported_papers = Some(
+        destination
+            .all_media()
+            .into_iter()
+            .map(|media| PrinterPaper {
+                width: f64::from(media.dimensions.0) / 100.0,
+                height: f64::from(media.dimensions.1) / 100.0,
+                name: media.name,
+            })
+            .collect(),
+    );
+    capabilities.supported_trays = Some(choices(&destination, c"media-source"));
+    capabilities.supported_media_types = Some(choices(&destination, c"media-type"));
+    Ok(capabilities)
 }
 
 pub fn get_jobs(printer_name: &str) -> Result<Vec<PrintJob>> {
@@ -222,6 +241,7 @@ fn submit(
     let media = select_media(&destination, settings.paper.as_ref())?;
     let options = job_options(&destination, &settings, &media)?;
     let document = document::prepare(pdf, &settings, &media)?;
+    let title = settings.title.as_deref().unwrap_or(title);
     cups::submit_pdf(&printer, title, &document, &options)?;
     Ok(PrintResult {
         success: true,
@@ -240,6 +260,13 @@ fn select_media(destination: &Destination, paper: Option<&Paper>) -> Result<Medi
         Some(Paper::Named(name)) => destination.media_by_name(name).ok_or_else(|| {
             Error::InvalidInput(format!("the printer does not support paper {name}"))
         }),
+        Some(Paper::Custom { width, height }) => {
+            destination.media_by_size(*width, *height).ok_or_else(|| {
+                Error::InvalidInput(format!(
+                    "the printer does not support {width} x {height} mm paper"
+                ))
+            })
+        }
         // guest-js always sends a paper, so an unsupported standard size falls
         // back to the printer's own, just as Windows drivers do.
         Some(paper) => {
@@ -262,6 +289,7 @@ fn paper_size(paper: &Paper) -> (f64, f64) {
         Paper::Legal => (215.9, 355.6),
         Paper::Tabloid => (279.4, 431.8),
         Paper::Statement => (139.7, 215.9),
+        Paper::Custom { width, height } => (*width, *height),
         Paper::A4 | Paper::Named(_) => (210.0, 297.0),
     }
 }
@@ -275,10 +303,15 @@ fn job_options(
     let tray = settings
         .tray
         .as_deref()
-        .map(|tray| select_tray(destination, tray))
+        .map(|tray| select(destination, c"media-source", "tray", tray))
+        .transpose()?;
+    let media_type = settings
+        .media_type
+        .as_deref()
+        .map(|media_type| select(destination, c"media-type", "media type", media_type))
         .transpose()?;
     let mut options = vec![
-        media_option(media, tray.as_deref()),
+        media_option(media, tray.as_deref(), media_type.as_deref()),
         (c"print-scaling", "none".to_owned()),
         (c"copies", settings.copies.get().to_string()),
     ];
@@ -301,6 +334,16 @@ fn job_options(
         Some(ColorMode::Monochrome) => add_if_supported(c"print-color-mode", c"monochrome"),
         None => {}
     }
+    // Not checked first: CUPS reports only normal quality for queues whose
+    // driver offers more, and ignores a quality that really is unavailable.
+    if let Some(quality) = settings.quality {
+        let value = match quality {
+            Quality::Draft => "3",
+            Quality::Normal => "4",
+            Quality::High => "5",
+        };
+        options.push((c"print-quality", value.to_owned()));
+    }
     if let Some(collate) = settings.collate {
         options.push((
             c"multiple-document-handling",
@@ -317,34 +360,42 @@ fn job_options(
 
 /// The short `media` form cannot carry a tray: CUPS drops it for printers with
 /// a driver, whereas it maps `media-col` to the driver's own option.
-fn media_option(media: &Media, tray: Option<&str>) -> (&'static CStr, String) {
-    match tray {
-        None => (c"media", media.name.clone()),
-        Some(tray) => {
-            let (width, length) = media.dimensions;
-            (
-                c"media-col",
-                format!(
-                    "{{media-size={{x-dimension={width} y-dimension={length}}} media-source={tray}}}"
-                ),
-            )
+fn media_option(
+    media: &Media,
+    tray: Option<&str>,
+    media_type: Option<&str>,
+) -> (&'static CStr, String) {
+    if tray.is_none() && media_type.is_none() {
+        return (c"media", media.name.clone());
+    }
+    let (width, length) = media.dimensions;
+    let mut value = format!("{{media-size={{x-dimension={width} y-dimension={length}}}");
+    for (name, choice) in [("media-source", tray), ("media-type", media_type)] {
+        if let Some(choice) = choice {
+            value.push_str(&format!(" {name}={choice}"));
         }
     }
+    value.push('}');
+    (c"media-col", value)
 }
 
-fn select_tray(destination: &Destination, tray: &str) -> Result<String> {
-    let trays: Vec<_> = destination
-        .supported_values(c"media-source")
+fn choices(destination: &Destination, option: &CStr) -> Vec<PrinterChoice> {
+    destination
+        .supported_values(option)
         .into_iter()
-        .map(|value| {
-            let label = destination.localized(c"media-source", &value);
-            (value, label)
+        .map(|name| PrinterChoice {
+            label: destination.localized(option, &name),
+            name,
         })
-        .collect();
-    find_tray(&trays, tray).ok_or_else(|| {
-        let known: Vec<_> = trays.iter().map(|(value, _)| value.as_str()).collect();
+        .collect()
+}
+
+fn select(destination: &Destination, option: &CStr, what: &str, wanted: &str) -> Result<String> {
+    let choices = choices(destination, option);
+    find_choice(&choices, wanted).ok_or_else(|| {
+        let known: Vec<_> = choices.iter().map(|choice| choice.name.as_str()).collect();
         Error::InvalidInput(format!(
-            "the printer has no tray {tray}; available: {}",
+            "the printer has no {what} {wanted}; available: {}",
             if known.is_empty() {
                 "none".to_owned()
             } else {
@@ -354,21 +405,21 @@ fn select_tray(destination: &Destination, tray: &str) -> Result<String> {
     })
 }
 
-/// Matches a tray by its IPP keyword, its label, or its number (`tray-N`).
-fn find_tray(trays: &[(String, Option<String>)], wanted: &str) -> Option<String> {
-    let numbered = format!("tray-{wanted}");
-    let matches = |name: &str| {
-        trays
+/// Matches by IPP keyword, by label, or by tray number (`tray-N`).
+fn find_choice(choices: &[PrinterChoice], wanted: &str) -> Option<String> {
+    let matches = |wanted: &str| {
+        choices
             .iter()
-            .find(|(value, label)| {
-                value.eq_ignore_ascii_case(name)
-                    || label
+            .find(|choice| {
+                choice.name.eq_ignore_ascii_case(wanted)
+                    || choice
+                        .label
                         .as_deref()
-                        .is_some_and(|label| label.eq_ignore_ascii_case(name))
+                        .is_some_and(|label| label.eq_ignore_ascii_case(wanted))
             })
-            .map(|(value, _)| value.clone())
+            .map(|choice| choice.name.clone())
     };
-    matches(wanted).or_else(|| matches(&numbered))
+    matches(wanted).or_else(|| matches(&format!("tray-{wanted}")))
 }
 
 fn run_job_action(
@@ -516,6 +567,8 @@ fn printer_capabilities(name: &str, printer: &Attributes) -> PrinterCapabilities
         collate,
         duplexing_mode,
         paper_size,
+        supports_color: printer.boolean("color-supported"),
+        ..PrinterCapabilities::default()
     }
 }
 
@@ -701,14 +754,15 @@ mod tests {
 
     #[test]
     fn finds_trays_by_keyword_label_and_number() {
-        let trays = [
-            ("main".to_owned(), Some("Kaset Utama".to_owned())),
-            ("tray-2".to_owned(), None),
-        ];
-        assert_eq!(find_tray(&trays, "MAIN").as_deref(), Some("main"));
-        assert_eq!(find_tray(&trays, "kaset utama").as_deref(), Some("main"));
-        assert_eq!(find_tray(&trays, "2").as_deref(), Some("tray-2"));
-        assert_eq!(find_tray(&trays, "3"), None);
+        let choice = |name: &str, label: Option<&str>| PrinterChoice {
+            name: name.to_owned(),
+            label: label.map(str::to_owned),
+        };
+        let trays = [choice("main", Some("Kaset Utama")), choice("tray-2", None)];
+        assert_eq!(find_choice(&trays, "MAIN").as_deref(), Some("main"));
+        assert_eq!(find_choice(&trays, "kaset utama").as_deref(), Some("main"));
+        assert_eq!(find_choice(&trays, "2").as_deref(), Some("tray-2"));
+        assert_eq!(find_choice(&trays, "3"), None);
     }
 
     #[test]
@@ -729,14 +783,14 @@ mod tests {
             },
         };
         assert_eq!(
-            media_option(&a4, None),
+            media_option(&a4, None, None),
             (c"media", "iso_a4_210x297mm".to_owned())
         );
         assert_eq!(
-            media_option(&a4, Some("tray-2")),
+            media_option(&a4, Some("tray-2"), Some("labels")),
             (
                 c"media-col",
-                "{media-size={x-dimension=21000 y-dimension=29700} media-source=tray-2}".to_owned()
+                "{media-size={x-dimension=21000 y-dimension=29700} media-source=tray-2 media-type=labels}".to_owned()
             )
         );
     }

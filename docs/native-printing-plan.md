@@ -5,16 +5,16 @@ Tujuan:
 1. Windows tidak lagi bergantung pada SumatraPDF (`bin/sm`, 13 MB, GPLv3/AGPLv3).
 2. macOS didukung, dengan API JavaScript dan Rust yang sama.
 
-Status: **Fase 0 sudah ditulis di `feat/native-core`, menunggu CI.** Fase 1 dan 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
+Status: **Fase 0 sudah di `main`. Fase 1 sudah ditulis di `feat/macos-cups`, sisa uji fisik dan CI.** Fase 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
 
 ## Ringkasan
 
 | | Windows | macOS |
 |---|---|---|
-| Baca dan render PDF | `Windows.Data.Pdf` (WinRT, bawaan OS) | CoreGraphics (`CGPDFDocument`, bawaan OS) |
+| Baca dan render PDF | `Windows.Data.Pdf` (WinRT, bawaan OS) | PDFKit dan CoreGraphics (bawaan OS) |
 | Kirim ke printer | GDI + winspool | libcups (bawaan OS) |
 | Daftar printer dan antrean | PowerShell, tidak diubah | libcups |
-| Dependensi baru | crate `windows` | crate `objc2-core-graphics`, `extern "C"` ke libcups |
+| Dependensi baru | crate `windows` | crate `objc2-pdf-kit` dan `objc2-core-graphics`, `extern "C"` ke libcups |
 | File `.exe` yang dibundel | tidak ada | tidak ada |
 
 ## Urutan kerja
@@ -102,23 +102,23 @@ Selesai bila: CI hijau di ketiga OS dan perilaku cetak Windows belum berubah.
 
 ## Fase 1: backend macOS (Mac)
 
-Isi fungsi-fungsi di `src/desktopapp/macos.rs`; signature-nya sudah siap. Setelah `print_settings` dan `input` dipakai kedua backend, hapus `#[allow(dead_code)]` di `src/desktopapp/mod.rs`.
+Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena teksnya mengikuti bahasa sistem.
 
-Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena teksnya mengikuti bahasa sistem. Hanya sedikit fungsi yang perlu dideklarasikan, dan `libcups` sudah ada di macOS.
+- `src/desktopapp/macos.rs`: perintah plugin dan pemetaan data
+- `src/desktopapp/macos/cups.rs`: pembungkus libcups
+- `src/desktopapp/macos/document.rs`: penyusunan PDF
+
+`#[allow(dead_code)]` di `src/desktopapp/mod.rs` boleh dihapus setelah backend Windows juga memakai `print_settings`. Linux tetap membutuhkannya.
 
 ### Printer dan antrean
 
-- [ ] `get_printers`, `get_printer`, `get_printer_by_name`: `cupsGetDests2`, `cupsGetNamedDest`
-- [ ] `get_default_printer`: `cupsGetDefault2`
-- [ ] `set_default_printer`: `cupsSetDefaultDest` lalu `cupsSetDests2`. Ini mengubah default milik pengguna, bukan default sistem.
-- [ ] `get_printer_capabilities`: `cupsCopyDestInfo` dan `cupsCheckDestSupported`
-- [ ] `get_jobs`, `get_job`: `cupsGetJobs2`
-- [ ] `remove_job`: `cupsCancelDestJob`
-- [ ] `pause_job`, `resume_job`, `restart_job`: request IPP `Hold-Job`, `Release-Job`, `Restart-Job`. `Restart-Job` hanya berhasil selama CUPS masih menyimpan file pekerjaannya.
+- [x] `get_printers`, `get_printer`, `get_printer_by_name`: request IPP `CUPS-Get-Printers` dan `Get-Printer-Attributes`. Hanya antrean yang terpasang, sama seperti Windows; printer jaringan yang sekadar ditemukan tidak ikut.
+- [x] `get_default_printer`: `cupsGetDefault2`
+- [x] `set_default_printer`: `cupsSetDefaultDest` lalu `cupsSetDests2`. Ini mengubah default milik pengguna, bukan default sistem.
+- [x] `get_printer_capabilities`: nilai bawaan antrean, dengan nama nilai seperti di Windows
+- [x] `get_jobs`, `get_job`, `pause_job`, `resume_job`, `restart_job`, `remove_job`: request IPP. `Restart-Job` hanya berhasil selama CUPS masih menyimpan file pekerjaannya.
 
-`job_status` harus dipetakan ke kode yang sudah dikenal `guest-js/consts.ts`:
-
-| Status CUPS | Kode |
+| Status pekerjaan CUPS | `job_status` |
 |---|---|
 | pending | 8 (Spooling) |
 | held | 1 (Paused) |
@@ -128,24 +128,37 @@ Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena t
 | aborted | 2 (Error) |
 | completed | 128 (Printed) |
 
-`printer_status` di Windows memakai angka milik Windows. Tentukan pemetaan `printer-state` CUPS (3 idle, 4 processing, 5 stopped) dan dokumentasikan. Field yang tidak punya padanan diisi `None`.
+| Status printer CUPS | `printer_status` |
+|---|---|
+| idle | 0 |
+| processing | 1024 |
+| stopped | 1 |
+| alasan `media-jam`, `media-empty`, `offline` | ditambah 8, 16, 128 |
+
+`print_processor`, `share_name`, dan `priority` printer selalu `None`. `name` adalah nama antrean CUPS, bukan nama yang tampil di dialog cetak.
 
 ### Mencetak
 
-CUPS menerima PDF langsung, tetapi rentang, skala, dan rotasi tidak dijamin sama di semua driver. Karena itu plugin menyusun PDF baru dulu:
+CUPS menerima PDF langsung, tetapi rentang, skala, dan rotasi tidak dijamin sama di semua driver. Karena itu plugin menyusun PDF baru dulu, satu halaman per lembar kertas:
 
-- [ ] Buka PDF dengan `CGPDFDocument`. Tolak PDF yang terkunci kata sandi, dan cek `CGPDFDocumentAllowsPrinting`.
-- [ ] Ambil ukuran kertas dan margin dari `cupsGetDestMediaByName` atau `cupsGetDestMediaDefault`. Satuannya seperseratus milimeter.
-- [ ] Gambar halaman terpilih ke `CGPDFContext` seukuran kertas, memakai layout dari `print_settings.rs`. Perhatikan `/Rotate` dan crop box. Hasilnya tetap vektor.
-- [ ] Kirim dengan `cupsCreateDestJob`, `cupsStartDestDocument`, `cupsWriteRequestData`, `cupsFinishDestDocument`.
-- [ ] Serahkan ke CUPS: salinan, collate, duplex, warna, baki, dan media. Set `print-scaling=none` supaya tidak diskalakan dua kali.
+- [x] Buka PDF dengan PDFKit. `CGContextDrawPDFPage` tidak dipakai karena tidak menggambar anotasi, sehingga isian formulir bisa hilang. PDF yang terkunci atau melarang cetak ditolak.
+- [x] Ukuran kertas dan margin dari `cupsGetDestMedia*`. Ukuran standar yang tidak didukung printer memakai kertas bawaannya; nama kertas khusus yang tidak dikenal menghasilkan error.
+- [x] Gambar halaman terpilih ke `CGPDFContext` memakai layout dari `print_settings.rs`. Hasilnya tetap vektor.
+- [x] Kirim dengan `cupsCreateJob`, `cupsStartDocument`, `cupsWriteRequestData`, `cupsFinishDocument`, tanpa file sementara.
+- [x] Salinan, collate, duplex, warna, dan media diserahkan ke CUPS, dengan `print-scaling=none`.
+- [x] Baki dikirim lewat `media-col`. Bentuk `media=<kertas>,<baki>` diterima CUPS, tetapi bakinya tidak pernah sampai ke printer.
+
+Untuk struk di gulungan, pakai `paper: 'auto'`. `guest-js` mengirim `paper=A4` jika tidak diisi, dan sebagian printer struk mengaku mendukung A4.
 
 ### Pengujian
 
-- [ ] Uji tanpa kertas dengan printer IPP virtual: `ippeveprinter -k -d <folder>` menyimpan file pekerjaan yang diterimanya. Daftarkan sebagai antrean sementara dengan `lpadmin -m everywhere`, lalu hapus setelah selesai.
+- [x] Unit test, termasuk pemeriksaan piksel untuk `/Rotate`, crop box, orientasi, dan anotasi.
+- [x] Uji dengan printer IPP virtual (`ippeveprinter -k -d <folder>` dan antrean `lpadmin -m everywhere`): layout, duplex, salinan, baki, jeda, lanjut, ulang, hapus.
 - [ ] Uji fisik di printer struk: `noscale`, lebar kertas, barcode, dan QR terbaca.
 - [ ] Uji aplikasi dengan App Sandbox. Aplikasi yang memakai sandbox butuh entitlement `com.apple.security.print`.
-- [ ] Jalankan `examples/app` di macOS.
+- [ ] Jalankan `examples/app` di macOS. Sejauh ini plugin diuji lewat API Rust, belum lewat JavaScript.
+
+Hati-hati saat menguji `set_default_printer`: macOS menyimpan "printer terakhir dipakai" di preferensi pengguna, dan mengganti `HOME` tidak mengisolasinya.
 
 Selesai bila: semua command bekerja di macOS dan `cargo test` serta `clippy` bersih.
 

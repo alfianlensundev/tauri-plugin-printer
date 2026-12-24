@@ -1,21 +1,18 @@
-use std::{
-    marker::PhantomData,
-    path::{Path, PathBuf},
-};
+use std::{marker::PhantomData, path::Path};
 
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
 use crate::{PrintJob, PrintResult, PrinterCapabilities, PrinterItem, Result};
 
-#[cfg(target_os = "windows")]
+#[cfg(any(target_os = "windows", target_os = "macos"))]
 macro_rules! platform {
     ($method:ident($($argument:expr),* $(,)?)) => {
-        crate::desktopapp::windows::$method($($argument),*)
+        crate::desktopapp::platform::$method($($argument),*)
     };
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
 macro_rules! platform {
     ($method:ident($($argument:expr),* $(,)?)) => {{
         $(let _ = &$argument;)*
@@ -27,23 +24,15 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
     _app: &AppHandle<R>,
     _api: PluginApi<R, C>,
 ) -> Result<Printer<R>> {
-    #[cfg(target_os = "windows")]
-    {
-        Ok(Printer {
-            executable: crate::desktopapp::windows::init()?,
-            runtime: PhantomData,
-        })
-    }
-
-    #[cfg(not(target_os = "windows"))]
-    Err(crate::Error::UnsupportedPlatform(
-        std::env::consts::OS.into(),
-    ))
+    let ready: Result<()> = platform!(init());
+    ready?;
+    Ok(Printer {
+        runtime: PhantomData,
+    })
 }
 
 /// Rust-side access to the printer APIs.
 pub struct Printer<R: Runtime> {
-    executable: PathBuf,
     runtime: PhantomData<fn() -> R>,
 }
 
@@ -103,13 +92,7 @@ impl<R: Runtime> Printer<R> {
         settings: &str,
         remove_after_print: bool,
     ) -> Result<PrintResult> {
-        platform!(print_pdf(
-            &self.executable,
-            printer_name,
-            path,
-            settings,
-            remove_after_print
-        ))
+        platform!(print_pdf(printer_name, path, settings, remove_after_print))
     }
 
     pub fn print_pdf_data(
@@ -118,11 +101,6 @@ impl<R: Runtime> Printer<R> {
         data: &str,
         settings: &str,
     ) -> Result<PrintResult> {
-        platform!(print_pdf_data(
-            &self.executable,
-            printer_name,
-            data,
-            settings
-        ))
+        platform!(print_pdf_data(printer_name, data, settings))
     }
 }

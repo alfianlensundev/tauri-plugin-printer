@@ -5,7 +5,7 @@ Tujuan:
 1. Windows tidak lagi bergantung pada SumatraPDF (`bin/sm`, 13 MB, GPLv3/AGPLv3).
 2. macOS didukung, dengan API JavaScript dan Rust yang sama.
 
-Status: **belum ada kode yang diubah.** Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
+Status: **Fase 0 sudah ditulis di `feat/native-core`, menunggu CI.** Fase 1 dan 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
 
 ## Ringkasan
 
@@ -30,7 +30,7 @@ Fase 1 dan 2 boleh berjalan bersamaan. Supaya tidak bentrok, tiap fase hanya men
 
 | File | Pemilik |
 |---|---|
-| `src/desktop.rs`, `src/models.rs`, `src/lib.rs`, `src/desktopapp/mod.rs`, `src/desktopapp/print_settings.rs`, `.github/workflows/ci.yml` | Fase 0 |
+| `src/desktop.rs`, `src/models.rs`, `src/lib.rs`, `src/desktopapp/mod.rs`, `src/desktopapp/print_settings.rs`, `src/desktopapp/input.rs`, `.github/workflows/ci.yml` | Fase 0 |
 | `src/desktopapp/macos.rs`, `src/desktopapp/macos/*` | Fase 1 |
 | `src/desktopapp/windows.rs`, `src/desktopapp/windows/*`, `bin/sm`, `THIRD_PARTY_LICENSES.md` | Fase 2 |
 | `Cargo.toml` | Fase 1 dan 2, masing-masing hanya di bagian `[target.'cfg(...)'.dependencies]` miliknya |
@@ -51,11 +51,11 @@ Jika Fase 1 atau 2 ternyata perlu mengubah file milik Fase 0, buat perubahan itu
 
 | Token | Arti |
 |---|---|
-| `3`, `1-5` | halaman atau rentang halaman; boleh lebih dari satu |
+| `3`, `1-5` | halaman atau rentang halaman; boleh lebih dari satu. `5-1` mencetak dari belakang |
 | `odd`, `even` | hanya halaman ganjil atau genap |
 | `paper=A4` | `A2`, `A3`, `A4`, `A5`, `A6`, `letter`, `legal`, `tabloid`, `statement`, atau `auto` (bawaan printer) |
 | `simplex`, `duplex`, `duplexlong`, `duplexshort` | `duplex` sama dengan `duplexlong` |
-| `noscale`, `shrink`, `fit`, `stretch` | lihat aturan layout |
+| `noscale`, `shrink`, `fit`, `stretch` | lihat aturan layout; jika tidak ada, `shrink` |
 | `portrait`, `landscape` | orientasi kertas |
 | `color`, `monochrome` | mode warna |
 | `collate`, `nocollate` | jika tidak ada, ikuti bawaan printer |
@@ -73,34 +73,36 @@ Semua hitungan memakai satuan fisik, lalu dikalikan DPI horizontal dan vertikal 
 - `fit`: skala proporsional agar seluruh halaman masuk area cetak, lalu ditengahkan.
 - `shrink`: seperti `fit`, tetapi tidak pernah memperbesar.
 - `stretch`: penuhi area cetak tanpa menjaga proporsi.
-- Rotasi otomatis: jika orientasi halaman berbeda dari kertas, putar 90 derajat. Halaman landscape di kertas portrait diputar 270 derajat searah jarum jam; sebaliknya 90 derajat. Halaman persegi tidak diputar.
+- Rotasi otomatis: jika orientasi halaman berbeda dari kertas, putar 90 derajat. Halaman landscape di kertas portrait diputar 270 derajat searah jarum jam; sebaliknya 90 derajat. Halaman persegi (selisih sisi sampai 1 poin) tidak diputar.
 
 ### Perubahan perilaku yang disengaja
 
 Catat semuanya di `CHANGELOG.md` pada Fase 3.
 
 - Nama baki yang tidak ada menghasilkan error, bukan tercetak dari baki lain.
-- Rentang yang tidak memuat satu pun halaman menghasilkan error.
+- Rentang yang tidak memuat satu pun halaman menghasilkan error, begitu juga rentang atau jumlah salinan yang salah tulis (`1-2-3`, `0x`).
 - `fit` dan `shrink` mengacu pada area cetak, jadi hasilnya bisa sedikit lebih kecil dibanding SumatraPDF.
 - Larangan cetak di dalam izin PDF kemungkinan tidak lagi ditegakkan di Windows, karena `Windows.Data.Pdf` tidak menyediakan informasinya.
 
 ## Fase 0: fondasi bersama (Mac)
 
-- [ ] Buat `src/desktopapp/print_settings.rs`, murni Rust tanpa panggilan OS:
-  - [ ] parser string `settings` menjadi struct bertipe
-  - [ ] pemilihan halaman dari rentang, ganjil/genap, dan jumlah halaman
-  - [ ] perhitungan layout: ukuran halaman + kertas + area cetak menjadi posisi, ukuran, dan rotasi
-- [ ] Unit test untuk ketiganya. Modul harus ikut terkompilasi di semua OS supaya testnya jalan di Mac dan Linux.
-- [ ] Hapus field `executable` dari `Printer<R>` di `src/desktop.rs`. Untuk sementara `windows.rs` memanggil `init()` miliknya sendiri, sehingga SumatraPDF tetap bekerja sampai Fase 2 selesai.
-- [ ] Perluas macro `platform!` agar memilih `windows` atau `macos`. Sekarang `init` mengembalikan `UnsupportedPlatform` di macOS, sehingga setup plugin gagal di sana.
-- [ ] Buat kerangka `src/desktopapp/macos.rs` dengan signature yang sama seperti `windows.rs`.
-- [ ] Longgarkan `#[cfg(target_os = "windows")]` pada struct `*Raw` di `models.rs` hanya jika macOS memang memakainya.
-- [ ] Tambahkan `/docs` ke `exclude` di `Cargo.toml`.
-- [ ] Buat `.github/workflows/ci.yml` untuk pull request dan push ke `main`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` di `windows-latest`, `macos-latest`, dan `ubuntu-22.04`. Saat ini CI hanya jalan ketika rilis.
+- [x] Buat `src/desktopapp/print_settings.rs`, murni Rust tanpa panggilan OS:
+  - [x] parser string `settings` menjadi struct bertipe
+  - [x] pemilihan halaman dari rentang, ganjil/genap, dan jumlah halaman
+  - [x] perhitungan layout: ukuran halaman + kertas + area cetak menjadi posisi, ukuran, dan rotasi
+- [x] Unit test untuk ketiganya. Modul harus ikut terkompilasi di semua OS supaya testnya jalan di Mac dan Linux.
+- [x] Pindahkan validasi input (id printer, id pekerjaan, tanda tangan PDF) dari `windows.rs` ke `src/desktopapp/input.rs`, supaya Fase 1 bisa memakainya tanpa menyentuh `windows.rs`.
+- [x] Hapus field `executable` dari `Printer<R>` di `src/desktop.rs`. Untuk sementara `windows.rs` memanggil `init()` miliknya sendiri, sehingga SumatraPDF tetap bekerja sampai Fase 2 selesai.
+- [x] Perluas macro `platform!` agar memilih `windows` atau `macos`. Setup plugin tidak lagi gagal di macOS; command-nya mengembalikan `UnsupportedPlatform` sampai Fase 1 selesai.
+- [x] Buat kerangka `src/desktopapp/macos.rs` dengan signature yang sama seperti `windows.rs`.
+- [x] Tambahkan `/docs` ke `exclude` di `Cargo.toml`.
+- [x] Buat `.github/workflows/ci.yml` untuk pull request dan push ke `main`: `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings`, `cargo test` di `windows-latest`, `macos-latest`, dan `ubuntu-22.04`. Saat ini CI hanya jalan ketika rilis.
 
 Selesai bila: CI hijau di ketiga OS dan perilaku cetak Windows belum berubah.
 
 ## Fase 1: backend macOS (Mac)
+
+Isi fungsi-fungsi di `src/desktopapp/macos.rs`; signature-nya sudah siap. Setelah `print_settings` dan `input` dipakai kedua backend, hapus `#[allow(dead_code)]` di `src/desktopapp/mod.rs`.
 
 Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena teksnya mengikuti bahasa sistem. Hanya sedikit fungsi yang perlu dideklarasikan, dan `libcups` sudah ada di macOS.
 

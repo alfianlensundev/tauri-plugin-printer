@@ -38,8 +38,8 @@ let builder = builder.plugin(tauri_plugin_printer::init());
 Keep the Rust crate and JavaScript package on the same major and minor version. The crate needs Rust 1.82 or later.
 
 ```sh
-cargo add tauri-plugin-printer@2.0.3
-pnpm add tauri-plugin-printer@2.0.3
+cargo add tauri-plugin-printer@2.1.0
+pnpm add tauri-plugin-printer@2.1.0
 ```
 
 Register the plugin:

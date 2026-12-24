@@ -6,7 +6,7 @@ description = "Tauri V2 Plugin for printer access"
 edition = "2021"
 homepage = "https://crates.io/crates/tauri-plugin-printer"
 readme = "README.md"
-rust-version = "1.77.2"
+rust-version = "1.82"
 exclude = [
     "/docs",
     "/examples",
@@ -49,6 +49,23 @@ tauri-plugin = { version = "2.0.1", features = ["build"] }
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 serialport = { version = "4.7", default-features = false }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Data_Pdf",
+    "Foundation",
+    "Graphics_Imaging",
+    "Storage_Streams",
+    "UI",
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
+    "Win32_Security",
+    "Win32_Storage_Xps",
+    "Win32_System_Registry",
+    "Win32_System_Time",
+    "Win32_System_WinRT",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

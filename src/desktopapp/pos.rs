@@ -38,6 +38,8 @@ pub fn get_pos_ports() -> Result<Vec<PosPort>> {
         .filter(|port| is_usable(&port.port_name))
         .map(|port| pos_port(port.port_name, port.port_type))
         .collect();
+    #[cfg(windows)]
+    mark_bluetooth(&mut ports, &platform::bluetooth_ports());
     ports.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(ports)
 }
@@ -106,6 +108,22 @@ fn pos_port(port: String, kind: SerialPortType) -> PosPort {
                 baud_rate: crate::models::default_baud_rate(),
             },
         },
+    }
+}
+
+/// Windows reports Bluetooth ports as ordinary ones. `names` maps ports to devices.
+#[cfg(windows)]
+fn mark_bluetooth(ports: &mut [PosPort], names: &HashMap<String, String>) {
+    for item in ports {
+        let PosConnection::Serial { port, .. } = &item.connection else {
+            continue;
+        };
+        if let Some(name) = names.get(port) {
+            *item = PosPort {
+                name: name.clone(),
+                connection: PosConnection::Bluetooth { port: port.clone() },
+            };
+        }
     }
 }
 

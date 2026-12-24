@@ -248,6 +248,20 @@ Setiap panggilan sekarang menjalankan `powershell.exe`. Itu lambat, dan karena d
 
 Selesai bila: `git grep -i sumatra` hanya menemukan `CHANGELOG.md` dan dokumen ini, dan CI Windows hijau.
 
+## Printer POS
+
+Struk dikirim sebagai perintah ESC/POS tanpa driver. `guest-js/receipt.ts` menyusun perintahnya, dan `src/desktopapp/pos.rs` mengirimkannya lewat antrean sistem, jaringan, port serial, atau Bluetooth Classic. Printer Bluetooth Classic yang sudah dipasangkan muncul sebagai port serial di kedua sistem operasi.
+
+- [x] macOS: diuji dengan printer tiruan lewat jaringan, port serial tiruan, dan antrean CUPS. Byte yang diterima sama persis.
+- [x] Antrean AirPrint ditolak dengan error, karena CUPS melaporkan sukses padahal printer menolak data mentah.
+- [ ] Windows, kode sudah ditulis tetapi baru lolos pemeriksaan tipe:
+  - [ ] Cetak lewat `{ type: 'system' }` (`src/desktopapp/windows/spooler.rs`), dengan nama printer dan dengan printer bawaan.
+  - [ ] Bila driver printer bertipe v4, coba tipe data `XPS_PASS` sebagai pengganti `RAW`.
+  - [ ] Cetak ke port COM Bluetooth dan USB.
+  - [ ] `getPosPorts` menandai port Bluetooth sebagai `bluetooth` dengan nama perangkatnya. Sekarang port itu muncul sebagai `serial`.
+- [ ] Uji dengan printer Bluetooth sungguhan di Mac dan Windows.
+- [ ] Bluetooth Low Energy dengan crate `btleplug`, sebagai varian baru `PosConnection`. Aplikasi macOS perlu `NSBluetoothAlwaysUsageDescription` di `Info.plist`.
+
 ## Fase 3: dokumentasi dan rilis
 
 - [ ] `README.md`: tabel semua opsi `print_setting` dan field `getPrinterCapabilities`, platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.

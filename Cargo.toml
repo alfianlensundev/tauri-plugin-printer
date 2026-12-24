@@ -47,6 +47,9 @@ thiserror = "1.0"
 [build-dependencies]
 tauri-plugin = { version = "2.0.1", features = ["build"] }
 
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+serialport = { version = "4.7", default-features = false }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }

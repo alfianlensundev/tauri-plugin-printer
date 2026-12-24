@@ -101,6 +101,32 @@ Denies the get_jobs command without any pre-configured scope.
 <tr>
 <td>
 
+`printer:allow-get-pos-ports`
+
+</td>
+<td>
+
+Enables the get_pos_ports command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`printer:deny-get-pos-ports`
+
+</td>
+<td>
+
+Denies the get_pos_ports command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `printer:allow-get-printer`
 
 </td>
@@ -257,6 +283,32 @@ Denies the print_pdf_data command without any pre-configured scope.
 <tr>
 <td>
 
+`printer:allow-print-raw`
+
+</td>
+<td>
+
+Enables the print_raw command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`printer:deny-print-raw`
+
+</td>
+<td>
+
+Denies the print_raw command without any pre-configured scope.
+
+</td>
+</tr>
+
+<tr>
+<td>
+
 `printer:allow-remove-job`
 
 </td>
@@ -393,6 +445,19 @@ Allows pausing, resuming, restarting, and removing print jobs
 <td>
 
 Allows changing the Windows default printer
+
+</td>
+</tr>
+
+<tr>
+<td>
+
+`printer:pos-printing`
+
+</td>
+<td>
+
+Allows listing serial and Bluetooth ports, and sending any data to printers, ports, and network hosts
 
 </td>
 </tr>

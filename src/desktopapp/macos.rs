@@ -9,6 +9,7 @@ use base64::{engine::general_purpose, Engine as _};
 use sysinfo::System;
 
 use self::cups::{Attributes, Destination, Group, Media, Operation, Request};
+pub use super::pos::{get_pos_ports, print_raw};
 use super::{
     input::{decode_id, require_non_empty, validate_job_id, validate_pdf_bytes},
     print_settings::{ColorMode, Duplex, Paper, PrintSettings, Quality},
@@ -229,24 +230,61 @@ fn submit(
 ) -> Result<PrintResult> {
     validate_pdf_bytes(pdf)?;
     let settings = PrintSettings::parse(settings)?;
-    let printer = match printer_name.map(str::trim).filter(|name| !name.is_empty()) {
-        Some(name) => name.to_owned(),
-        None => cups::default_printer()
-            .ok_or_else(|| Error::PrinterNotFound("no default printer is set".into()))?,
-    };
-    // `Destination` would also accept network printers without a local queue.
-    printer_attributes(&printer)?;
+    let printer = existing_printer(printer_name)?;
 
     let destination = Destination::open(&printer)?;
     let media = select_media(&destination, settings.paper.as_ref())?;
     let options = job_options(&destination, &settings, &media)?;
     let document = document::prepare(pdf, &settings, &media)?;
     let title = settings.title.as_deref().unwrap_or(title);
-    cups::submit_pdf(&printer, title, &document, &options)?;
+    cups::submit(&printer, title, c"application/pdf", &document, &options)?;
     Ok(PrintResult {
         success: true,
         message: "Print job submitted".into(),
     })
+}
+
+/// Queues data that is already in the printer's own language.
+pub fn print_raw_job(printer_name: Option<&str>, title: &str, data: &[u8]) -> Result<()> {
+    let printer = existing_printer(printer_name)?;
+    let uri = printer_attributes(&printer)?.string("device-uri");
+    if uri.is_some_and(|uri| is_driverless(&uri)) {
+        return Err(Error::InvalidInput(format!(
+            "{printer} is installed as an AirPrint printer, which cannot receive raw data; \
+             connect to it directly, or install it again with its own driver"
+        )));
+    }
+    cups::submit(&printer, title, c"application/vnd.cups-raw", data, &[])?;
+    Ok(())
+}
+
+/// Whether the queue speaks IPP to the printer itself. CUPS reports raw jobs on
+/// such queues as completed even though the printer refuses them. Queues shared
+/// by another CUPS server also use IPP, but do pass raw data on.
+fn is_driverless(device_uri: &str) -> bool {
+    let ipp = ["ipp://", "ipps://"]
+        .iter()
+        .any(|scheme| device_uri.starts_with(scheme))
+        || device_uri.contains("._ipp._tcp")
+        || device_uri.contains("._ipps._tcp");
+    let shared = device_uri.contains("/printers/")
+        || device_uri
+            .split('?')
+            .next()
+            .is_some_and(|uri| uri.ends_with("/cups"));
+    ipp && !shared
+}
+
+/// Resolves the default printer, and makes sure that the queue exists.
+fn existing_printer(name: Option<&str>) -> Result<String> {
+    let printer = match name.map(str::trim).filter(|name| !name.is_empty()) {
+        Some(name) => name.to_owned(),
+        None => cups::default_printer()
+            .ok_or_else(|| Error::PrinterNotFound("no default printer is set".into()))?,
+    };
+    // Submitting would also accept network printers without a local queue.
+    printer_attributes(&printer)?;
+    Ok(printer)
 }
 
 fn select_media(destination: &Destination, paper: Option<&Paper>) -> Result<Media> {
@@ -805,6 +843,26 @@ mod tests {
             printer_uri("50%é?"),
             "ipp://localhost/printers/50%25%C3%A9%3F"
         );
+    }
+
+    #[test]
+    fn recognizes_queues_that_refuse_raw_data() {
+        for uri in [
+            "ipp://192.168.1.20/ipp/print",
+            "ipps://printer.local:631/ipp/print",
+            "dnssd://EPSON%20TM-m30._ipps._tcp.local./?uuid=1",
+        ] {
+            assert!(is_driverless(uri), "{uri}");
+        }
+        for uri in [
+            "usb://EPSON/TM-T88IV?serial=1",
+            "socket://192.168.1.20:9100",
+            "dnssd://EPSON._pdl-datastream._tcp.local./",
+            "ipp://server.local:631/printers/receipt",
+            "dnssd://receipt%20%40%20server._ipp._tcp.local./cups?uuid=1",
+        ] {
+            assert!(!is_driverless(uri), "{uri}");
+        }
     }
 
     #[test]

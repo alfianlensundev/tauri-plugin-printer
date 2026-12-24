@@ -3,7 +3,9 @@ use std::{marker::PhantomData, path::Path};
 use serde::de::DeserializeOwned;
 use tauri::{plugin::PluginApi, AppHandle, Runtime};
 
-use crate::{PrintJob, PrintResult, PrinterCapabilities, PrinterItem, Result};
+use crate::{
+    PosConnection, PosPort, PrintJob, PrintResult, PrinterCapabilities, PrinterItem, Result,
+};
 
 #[cfg(any(target_os = "windows", target_os = "macos"))]
 macro_rules! platform {
@@ -107,5 +109,23 @@ impl<R: Runtime> Printer<R> {
         settings: &str,
     ) -> Result<PrintResult> {
         platform!(print_pdf_data(printer_name, data, settings))
+    }
+
+    /// Lists serial ports and paired Bluetooth devices. These are not
+    /// necessarily printers, so let the user choose.
+    pub fn get_pos_ports(&self) -> Result<Vec<PosPort>> {
+        platform!(get_pos_ports())
+    }
+
+    /// Sends commands in the printer's own language, such as ESC/POS, unchanged.
+    ///
+    /// Do not simply repeat a failed call: part of the data may have printed.
+    pub fn print_raw(
+        &self,
+        connection: &PosConnection,
+        data: &[u8],
+        job_name: Option<&str>,
+    ) -> Result<PrintResult> {
+        platform!(print_raw(connection, data, job_name))
     }
 }

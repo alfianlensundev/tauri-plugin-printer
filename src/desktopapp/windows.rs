@@ -1,3 +1,5 @@
+mod spooler;
+
 use std::{
     env,
     ffi::OsStr,
@@ -10,7 +12,9 @@ use std::{
 use base64::{engine::general_purpose, Engine as _};
 use sysinfo::System;
 
+pub use self::spooler::print_raw_job;
 use super::input::{decode_id, require_non_empty, validate_job_id, validate_pdf_bytes};
+pub use super::pos::{get_pos_ports, print_raw};
 use crate::{
     Error, PrintJob, PrintJobRaw, PrintResult, PrinterCapabilities, PrinterCapabilitiesRaw,
     PrinterItem, PrinterRaw, Result,

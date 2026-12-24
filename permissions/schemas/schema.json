@@ -331,6 +331,18 @@
           "markdownDescription": "Denies the get_jobs command without any pre-configured scope."
         },
         {
+          "description": "Enables the get_pos_ports command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-get-pos-ports",
+          "markdownDescription": "Enables the get_pos_ports command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the get_pos_ports command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-get-pos-ports",
+          "markdownDescription": "Denies the get_pos_ports command without any pre-configured scope."
+        },
+        {
           "description": "Enables the get_printer command without any pre-configured scope.",
           "type": "string",
           "const": "allow-get-printer",
@@ -403,6 +415,18 @@
           "markdownDescription": "Denies the print_pdf_data command without any pre-configured scope."
         },
         {
+          "description": "Enables the print_raw command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-print-raw",
+          "markdownDescription": "Enables the print_raw command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the print_raw command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-print-raw",
+          "markdownDescription": "Denies the print_raw command without any pre-configured scope."
+        },
+        {
           "description": "Enables the remove_job command without any pre-configured scope.",
           "type": "string",
           "const": "allow-remove-job",
@@ -473,6 +497,12 @@
           "type": "string",
           "const": "default-printer-management",
           "markdownDescription": "Allows changing the Windows default printer\n#### This permission set includes:\n\n- `allow-set-default-printer`"
+        },
+        {
+          "description": "Allows listing serial and Bluetooth ports, and sending any data to printers, ports, and network hosts\n#### This permission set includes:\n\n- `allow-get-pos-ports`\n- `allow-print-raw`",
+          "type": "string",
+          "const": "pos-printing",
+          "markdownDescription": "Allows listing serial and Bluetooth ports, and sending any data to printers, ports, and network hosts\n#### This permission set includes:\n\n- `allow-get-pos-ports`\n- `allow-print-raw`"
         }
       ]
     }

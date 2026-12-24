@@ -1,0 +1,13 @@
+# Automatically generated - DO NOT EDIT!
+
+"$schema" = "../../schemas/schema.json"
+
+[[permission]]
+identifier = "allow-get-pos-ports"
+description = "Enables the get_pos_ports command without any pre-configured scope."
+commands.allow = ["get_pos_ports"]
+
+[[permission]]
+identifier = "deny-get-pos-ports"
+description = "Denies the get_pos_ports command without any pre-configured scope."
+commands.deny = ["get_pos_ports"]

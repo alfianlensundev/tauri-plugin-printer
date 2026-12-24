@@ -26,7 +26,7 @@ permissions = [
 
 [[set]]
 identifier = "default-printer-management"
-description = "Allows changing the Windows default printer"
+description = "Allows changing the default printer"
 permissions = ["allow-set-default-printer"]
 
 [[set]]

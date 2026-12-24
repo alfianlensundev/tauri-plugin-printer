@@ -493,10 +493,10 @@
           "markdownDescription": "Allows pausing, resuming, restarting, and removing print jobs\n#### This permission set includes:\n\n- `allow-pause-job`\n- `allow-resume-job`\n- `allow-restart-job`\n- `allow-remove-job`"
         },
         {
-          "description": "Allows changing the Windows default printer\n#### This permission set includes:\n\n- `allow-set-default-printer`",
+          "description": "Allows changing the default printer\n#### This permission set includes:\n\n- `allow-set-default-printer`",
           "type": "string",
           "const": "default-printer-management",
-          "markdownDescription": "Allows changing the Windows default printer\n#### This permission set includes:\n\n- `allow-set-default-printer`"
+          "markdownDescription": "Allows changing the default printer\n#### This permission set includes:\n\n- `allow-set-default-printer`"
         },
         {
           "description": "Allows listing serial and Bluetooth ports, and sending any data to printers, ports, and network hosts\n#### This permission set includes:\n\n- `allow-get-pos-ports`\n- `allow-print-raw`",

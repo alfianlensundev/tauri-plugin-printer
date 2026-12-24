@@ -46,3 +46,13 @@ thiserror = "1.0"
 
 [build-dependencies]
 tauri-plugin = { version = "2.0.1", features = ["build"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGContext", "CGDataConsumer", "CGPDFContext"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSEnumerator", "NSGeometry"] }
+objc2-pdf-kit = { version = "0.3", default-features = false, features = ["std", "PDFAnnotation", "PDFDocument", "PDFPage", "objc2-core-graphics"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGBitmapContext", "CGColorSpace", "CGDataProvider", "CGImage", "CGPDFDocument", "CGPDFPage"] }

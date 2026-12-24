@@ -32,6 +32,11 @@ pub fn init<R: Runtime, C: DeserializeOwned>(
 }
 
 /// Rust-side access to the printer APIs.
+///
+/// Every method waits for the operating system. Call them from a worker thread,
+/// for example with [`tauri::async_runtime::spawn_blocking`], because the
+/// window stops responding while the main thread waits. The JavaScript API
+/// already does this.
 pub struct Printer<R: Runtime> {
     runtime: PhantomData<fn() -> R>,
 }

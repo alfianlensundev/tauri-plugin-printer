@@ -100,6 +100,7 @@ pub fn get_printer_capabilities(name: &str) -> Result<PrinterCapabilities> {
         collate: raw.collate,
         duplexing_mode: raw.duplexing_mode,
         paper_size: raw.paper_size,
+        ..PrinterCapabilities::default()
     })
 }
 

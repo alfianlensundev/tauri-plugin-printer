@@ -3,6 +3,20 @@ export type MethodOption = 'duplex' | 'duplexshort' | 'duplexlong' | 'simplex'
 export type PaperOption = 'A2' | 'A3' | 'A4' | 'A5' | 'A6' | 'letter' | 'legal' | 'tabloid' | 'statement' | 'auto'
 export type OrientationOption = 'portrait' | 'landscape'
 export type ColorType = 'color' | 'monochrome'
+export type QualityOption = 'draft' | 'normal' | 'high'
+export type PagesPerSheet = 1 | 2 | 4 | 6 | 9 | 16
+
+/** Paper size in millimeters, as the paper is fed. */
+export interface PaperSize {
+  width: number
+  height: number
+}
+
+/** Distance in millimeters. Negative values move left and up. */
+export interface PrintOffset {
+  x?: number
+  y?: number
+}
 
 export interface Printer {
   id: string
@@ -28,6 +42,23 @@ export interface PrinterCapabilities {
   collate?: boolean | null
   duplexing_mode?: string | null
   paper_size?: string | null
+  supports_color?: boolean | null
+  supports_duplex?: boolean | null
+  /** The lists are `null` where the platform cannot provide them. */
+  supported_papers?: PrinterPaper[] | null
+  supported_trays?: PrinterChoice[] | null
+  supported_media_types?: PrinterChoice[] | null
+}
+
+/** Pass `name` as `print_setting.paper`. Sizes are in millimeters. */
+export interface PrinterPaper extends PaperSize {
+  name: string
+}
+
+/** Pass `name` as `print_setting.tray` or `print_setting.media_type`. */
+export interface PrinterChoice {
+  name: string
+  label?: string | null
 }
 
 export interface RangeOptions {
@@ -36,17 +67,37 @@ export interface RangeOptions {
 }
 
 export interface PrintSettings {
-  paper?: PaperOption
+  /**
+   * Standard size, custom size in millimeters, or a name from
+   * `PrinterCapabilities.supported_papers`. Defaults to `A4`; use `auto` for
+   * the paper configured in the printer, which is what receipts usually need.
+   */
+  paper?: PaperOption | PaperSize | (string & {})
+  /** Kind of paper, by a name from `PrinterCapabilities.supported_media_types`. */
+  media_type?: string
   method?: MethodOption
-  scale?: ScaleOption
+  /** A number is a percentage of the original size. */
+  scale?: ScaleOption | number
   color_type?: ColorType
   orientation?: OrientationOption
   repeat?: number
   range?: RangeOptions | string
   page_subset?: 'odd' | 'even'
   collate?: boolean
+  /** Number, or a name from `PrinterCapabilities.supported_trays`. */
   tray?: number | string
   center?: boolean
+  quality?: QualityOption
+  /** Prints several pages on each side. Pages are shrunk to fit. */
+  pages_per_sheet?: PagesPerSheet
+  /** Prints the last page first. */
+  reverse?: boolean
+  /** Turns pages whose orientation differs from the paper. Defaults to `true`. */
+  auto_rotate?: boolean
+  /** Moves the content, for example to align it with pre-cut labels. */
+  offset?: PrintOffset
+  /** Name shown in the print queue. Defaults to the file name. */
+  job_name?: string
 }
 
 export interface SizeOptions {

@@ -5,16 +5,16 @@ Tujuan:
 1. Windows tidak lagi bergantung pada SumatraPDF (`bin/sm`, 13 MB, GPLv3/AGPLv3).
 2. macOS didukung, dengan API JavaScript dan Rust yang sama.
 
-Status: **Fase 0 sudah ditulis di `feat/native-core`, menunggu CI.** Fase 1 dan 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
+Status: **Fase 0 sudah di `main`. Fase 1 sudah ditulis di `feat/macos-cups`, sisa uji fisik dan CI.** Fase 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
 
 ## Ringkasan
 
 | | Windows | macOS |
 |---|---|---|
-| Baca dan render PDF | `Windows.Data.Pdf` (WinRT, bawaan OS) | CoreGraphics (`CGPDFDocument`, bawaan OS) |
+| Baca dan render PDF | `Windows.Data.Pdf` (WinRT, bawaan OS) | PDFKit dan CoreGraphics (bawaan OS) |
 | Kirim ke printer | GDI + winspool | libcups (bawaan OS) |
-| Daftar printer dan antrean | PowerShell, tidak diubah | libcups |
-| Dependensi baru | crate `windows` | crate `objc2-core-graphics`, `extern "C"` ke libcups |
+| Daftar printer dan antrean | winspool, menggantikan PowerShell | libcups |
+| Dependensi baru | crate `windows` | crate `objc2-pdf-kit` dan `objc2-core-graphics`, `extern "C"` ke libcups |
 | File `.exe` yang dibundel | tidak ada | tidak ada |
 
 ## Urutan kerja
@@ -40,7 +40,8 @@ Jika Fase 1 atau 2 ternyata perlu mengubah file milik Fase 0, buat perubahan itu
 
 ## Kontrak yang tidak boleh berubah
 
-- Nama command, payload, dan bentuk hasil di `src/models.rs` serta `guest-js/types.ts`.
+- Nama command, payload, dan bentuk hasil di `src/models.rs` serta `guest-js/types.ts`. Menambah field opsional boleh.
+- Tidak ada kerja berat di thread UI. Command berjalan lewat `spawn_blocking`, dan `guest-js` memakai API browser yang asinkron untuk encode.
 - Signature method publik `Printer<R>` di `src/desktop.rs`.
 - Varian enum `Error`. Enum ini tidak `non_exhaustive`, jadi menambah varian merusak kompatibilitas. Bungkus kesalahan OS ke `Error::CommandFailed` dengan pesan yang jelas.
 - PDF milik aplikasi tidak pernah dihapus oleh plugin.
@@ -54,13 +55,23 @@ Jika Fase 1 atau 2 ternyata perlu mengubah file milik Fase 0, buat perubahan itu
 | `3`, `1-5` | halaman atau rentang halaman; boleh lebih dari satu. `5-1` mencetak dari belakang |
 | `odd`, `even` | hanya halaman ganjil atau genap |
 | `paper=A4` | `A2`, `A3`, `A4`, `A5`, `A6`, `letter`, `legal`, `tabloid`, `statement`, atau `auto` (bawaan printer) |
+| `paper=80x200mm` | ukuran bebas dalam milimeter |
+| `paper=<nama>` | nama kertas dari driver |
+| `type=labels` | jenis kertas, berdasarkan nama |
 | `simplex`, `duplex`, `duplexlong`, `duplexshort` | `duplex` sama dengan `duplexlong` |
 | `noscale`, `shrink`, `fit`, `stretch` | lihat aturan layout; jika tidak ada, `shrink` |
+| `scale=75` | persen dari ukuran asli, posisi seperti `noscale` |
+| `offset-x=2`, `offset-y=-1.5` | geser isi ke kanan dan ke bawah, dalam milimeter |
+| `nup=4` | halaman per lembar: 1, 2, 4, 6, 9, 16 |
+| `norotate` | matikan rotasi otomatis |
 | `portrait`, `landscape` | orientasi kertas |
 | `color`, `monochrome` | mode warna |
 | `collate`, `nocollate` | jika tidak ada, ikuti bawaan printer |
 | `bin=2`, `bin=Tray 1` | baki, berdasarkan nomor atau nama |
 | `center` | posisikan di tengah kertas |
+| `quality=high` | `draft`, `normal`, `high` |
+| `reverse` | urutan halaman dibalik |
+| `title=Struk%201` | nama pekerjaan, dengan percent-encoding |
 | `2x` | jumlah salinan |
 
 Pemanggil Rust bisa mengirim string sendiri, termasuk dengan awalan `-print-settings`. Awalan itu tetap diterima, dan token yang tidak dikenal tetap diabaikan.
@@ -73,13 +84,14 @@ Semua hitungan memakai satuan fisik, lalu dikalikan DPI horizontal dan vertikal 
 - `fit`: skala proporsional agar seluruh halaman masuk area cetak, lalu ditengahkan.
 - `shrink`: seperti `fit`, tetapi tidak pernah memperbesar.
 - `stretch`: penuhi area cetak tanpa menjaga proporsi.
+- `nup`: halaman disusun dalam kisi di area cetak dan selalu dikecilkan agar muat. Seluruh kisi diputar bila itu membuat selnya searah dengan halaman.
 - Rotasi otomatis: jika orientasi halaman berbeda dari kertas, putar 90 derajat. Halaman landscape di kertas portrait diputar 270 derajat searah jarum jam; sebaliknya 90 derajat. Halaman persegi (selisih sisi sampai 1 poin) tidak diputar.
 
 ### Perubahan perilaku yang disengaja
 
 Catat semuanya di `CHANGELOG.md` pada Fase 3.
 
-- Nama baki yang tidak ada menghasilkan error, bukan tercetak dari baki lain.
+- Nama baki, jenis kertas, atau ukuran khusus yang tidak didukung menghasilkan error, bukan tercetak di tempat lain.
 - Rentang yang tidak memuat satu pun halaman menghasilkan error, begitu juga rentang atau jumlah salinan yang salah tulis (`1-2-3`, `0x`).
 - `fit` dan `shrink` mengacu pada area cetak, jadi hasilnya bisa sedikit lebih kecil dibanding SumatraPDF.
 - Larangan cetak di dalam izin PDF kemungkinan tidak lagi ditegakkan di Windows, karena `Windows.Data.Pdf` tidak menyediakan informasinya.
@@ -102,23 +114,23 @@ Selesai bila: CI hijau di ketiga OS dan perilaku cetak Windows belum berubah.
 
 ## Fase 1: backend macOS (Mac)
 
-Isi fungsi-fungsi di `src/desktopapp/macos.rs`; signature-nya sudah siap. Setelah `print_settings` dan `input` dipakai kedua backend, hapus `#[allow(dead_code)]` di `src/desktopapp/mod.rs`.
+Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena teksnya mengikuti bahasa sistem.
 
-Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena teksnya mengikuti bahasa sistem. Hanya sedikit fungsi yang perlu dideklarasikan, dan `libcups` sudah ada di macOS.
+- `src/desktopapp/macos.rs`: perintah plugin dan pemetaan data
+- `src/desktopapp/macos/cups.rs`: pembungkus libcups
+- `src/desktopapp/macos/document.rs`: penyusunan PDF
+
+`#[allow(dead_code)]` di `src/desktopapp/mod.rs` boleh dihapus setelah backend Windows juga memakai `print_settings`. Linux tetap membutuhkannya.
 
 ### Printer dan antrean
 
-- [ ] `get_printers`, `get_printer`, `get_printer_by_name`: `cupsGetDests2`, `cupsGetNamedDest`
-- [ ] `get_default_printer`: `cupsGetDefault2`
-- [ ] `set_default_printer`: `cupsSetDefaultDest` lalu `cupsSetDests2`. Ini mengubah default milik pengguna, bukan default sistem.
-- [ ] `get_printer_capabilities`: `cupsCopyDestInfo` dan `cupsCheckDestSupported`
-- [ ] `get_jobs`, `get_job`: `cupsGetJobs2`
-- [ ] `remove_job`: `cupsCancelDestJob`
-- [ ] `pause_job`, `resume_job`, `restart_job`: request IPP `Hold-Job`, `Release-Job`, `Restart-Job`. `Restart-Job` hanya berhasil selama CUPS masih menyimpan file pekerjaannya.
+- [x] `get_printers`, `get_printer`, `get_printer_by_name`: request IPP `CUPS-Get-Printers` dan `Get-Printer-Attributes`. Hanya antrean yang terpasang, sama seperti Windows; printer jaringan yang sekadar ditemukan tidak ikut.
+- [x] `get_default_printer`: `cupsGetDefault2`
+- [x] `set_default_printer`: `cupsSetDefaultDest` lalu `cupsSetDests2`. Ini mengubah default milik pengguna, bukan default sistem.
+- [x] `get_printer_capabilities`: nilai bawaan antrean dengan nama nilai seperti di Windows, ditambah daftar kertas, baki, dan jenis kertas yang didukung
+- [x] `get_jobs`, `get_job`, `pause_job`, `resume_job`, `restart_job`, `remove_job`: request IPP. `Restart-Job` hanya berhasil selama CUPS masih menyimpan file pekerjaannya.
 
-`job_status` harus dipetakan ke kode yang sudah dikenal `guest-js/consts.ts`:
-
-| Status CUPS | Kode |
+| Status pekerjaan CUPS | `job_status` |
 |---|---|
 | pending | 8 (Spooling) |
 | held | 1 (Paused) |
@@ -128,30 +140,45 @@ Pakai libcups lewat FFI, bukan mem-parsing keluaran `lp` atau `lpstat`, karena t
 | aborted | 2 (Error) |
 | completed | 128 (Printed) |
 
-`printer_status` di Windows memakai angka milik Windows. Tentukan pemetaan `printer-state` CUPS (3 idle, 4 processing, 5 stopped) dan dokumentasikan. Field yang tidak punya padanan diisi `None`.
+| Status printer CUPS | `printer_status` |
+|---|---|
+| idle | 0 |
+| processing | 1024 |
+| stopped | 1 |
+| alasan `media-jam`, `media-empty`, `offline` | ditambah 8, 16, 128 |
+
+`print_processor`, `share_name`, dan `priority` printer selalu `None`. `name` adalah nama antrean CUPS, bukan nama yang tampil di dialog cetak.
 
 ### Mencetak
 
-CUPS menerima PDF langsung, tetapi rentang, skala, dan rotasi tidak dijamin sama di semua driver. Karena itu plugin menyusun PDF baru dulu:
+CUPS menerima PDF langsung, tetapi rentang, skala, dan rotasi tidak dijamin sama di semua driver. Karena itu plugin menyusun PDF baru dulu, satu halaman per lembar kertas:
 
-- [ ] Buka PDF dengan `CGPDFDocument`. Tolak PDF yang terkunci kata sandi, dan cek `CGPDFDocumentAllowsPrinting`.
-- [ ] Ambil ukuran kertas dan margin dari `cupsGetDestMediaByName` atau `cupsGetDestMediaDefault`. Satuannya seperseratus milimeter.
-- [ ] Gambar halaman terpilih ke `CGPDFContext` seukuran kertas, memakai layout dari `print_settings.rs`. Perhatikan `/Rotate` dan crop box. Hasilnya tetap vektor.
-- [ ] Kirim dengan `cupsCreateDestJob`, `cupsStartDestDocument`, `cupsWriteRequestData`, `cupsFinishDestDocument`.
-- [ ] Serahkan ke CUPS: salinan, collate, duplex, warna, baki, dan media. Set `print-scaling=none` supaya tidak diskalakan dua kali.
+- [x] Buka PDF dengan PDFKit. `CGContextDrawPDFPage` tidak dipakai karena tidak menggambar anotasi, sehingga isian formulir bisa hilang. PDF yang terkunci atau melarang cetak ditolak.
+- [x] Ukuran kertas dan margin dari `cupsGetDestMedia*`. Ukuran standar yang tidak didukung printer memakai kertas bawaannya; nama kertas khusus yang tidak dikenal menghasilkan error.
+- [x] Gambar halaman terpilih ke `CGPDFContext` memakai layout dari `print_settings.rs`. Hasilnya tetap vektor.
+- [x] Kirim dengan `cupsCreateJob`, `cupsStartDocument`, `cupsWriteRequestData`, `cupsFinishDocument`, tanpa file sementara.
+- [x] Salinan, collate, duplex, warna, dan media diserahkan ke CUPS, dengan `print-scaling=none`.
+- [x] Baki dan jenis kertas dikirim lewat `media-col`. Bentuk `media=<kertas>,<baki>` diterima CUPS, tetapi bakinya tidak pernah sampai ke printer.
+
+Untuk struk di gulungan, pakai `paper: 'auto'`. `guest-js` mengirim `paper=A4` jika tidak diisi, dan sebagian printer struk mengaku mendukung A4.
 
 ### Pengujian
 
-- [ ] Uji tanpa kertas dengan printer IPP virtual: `ippeveprinter -k -d <folder>` menyimpan file pekerjaan yang diterimanya. Daftarkan sebagai antrean sementara dengan `lpadmin -m everywhere`, lalu hapus setelah selesai.
+- [x] Unit test, termasuk pemeriksaan piksel untuk `/Rotate`, crop box, orientasi, dan anotasi.
+- [x] Uji dengan printer IPP virtual (`ippeveprinter -k -d <folder>` dan antrean `lpadmin -m everywhere`): layout, duplex, salinan, baki, jenis kertas, beberapa halaman per lembar, jeda, lanjut, ulang, hapus, dan pembacaan antrean saat pekerjaan dari aplikasi lain sedang berjalan.
 - [ ] Uji fisik di printer struk: `noscale`, lebar kertas, barcode, dan QR terbaca.
 - [ ] Uji aplikasi dengan App Sandbox. Aplikasi yang memakai sandbox butuh entitlement `com.apple.security.print`.
-- [ ] Jalankan `examples/app` di macOS.
+- [ ] Jalankan `examples/app` di macOS. Sejauh ini plugin diuji lewat API Rust, belum lewat JavaScript.
+
+Hati-hati saat menguji `set_default_printer`: macOS menyimpan "printer terakhir dipakai" di preferensi pengguna, dan mengganti `HOME` tidak mengisolasinya.
 
 Selesai bila: semua command bekerja di macOS dan `cargo test` serta `clippy` bersih.
 
 ## Fase 2: backend Windows (PC Windows)
 
-Hanya jalur cetak PDF yang diganti. Daftar printer dan pengelolaan antrean lewat PowerShell sudah bekerja, jadi biarkan.
+Dua bagian: jalur cetak PDF, lalu daftar printer dan antrean.
+
+Opsi cetak sudah di-parse dan dihitung oleh `print_settings.rs`. Backend Windows cukup memanggil `PrintSettings::parse`, `select_pages`, dan `place_pages`, lalu memakai hasilnya. Contoh pemakaiannya ada di `src/desktopapp/macos/document.rs`.
 
 ### Dependensi
 
@@ -183,6 +210,29 @@ windows = { version = "0.62", features = [
 
 Catatan: `PdfPage::Size` memakai satuan 1/96 inci dan sudah memperhitungkan `/Rotate`. Pastikan dengan test.
 
+### Opsi ke `DEVMODEW`
+
+| Opsi | Field |
+|---|---|
+| `paper=<lebar>x<tinggi>mm` | `dmPaperSize = DMPAPER_USER`, `dmPaperWidth`, `dmPaperLength` (sepersepuluh milimeter) |
+| `paper=<nama>` | dicari lewat `DC_PAPERNAMES` dan `DC_PAPERS` |
+| `type` | `dmMediaType`, dicari lewat `DC_MEDIATYPENAMES` dan `DC_MEDIATYPES` |
+| `quality` | `dmPrintQuality`: `DMRES_DRAFT`, `DMRES_MEDIUM`, `DMRES_HIGH` |
+| `collate` | `dmCollate` |
+| `title` | `DOCINFOW.lpszDocName` |
+
+- [ ] Isi field baru `PrinterCapabilities` dari `DeviceCapabilitiesW`: `supports_color`, `supports_duplex`, `supported_papers` (`DC_PAPERNAMES` dan `DC_PAPERSIZE`), `supported_trays`, `supported_media_types`. Sekarang nilainya `None` di Windows.
+
+### Printer dan antrean tanpa PowerShell
+
+Setiap panggilan sekarang menjalankan `powershell.exe`. Itu lambat, dan karena dijalankan tanpa `CREATE_NO_WINDOW`, jendela konsol bisa berkedip di aplikasi GUI. Ganti dengan API winspool:
+
+- [ ] `get_printers`, `get_printer_by_name`: `EnumPrintersW` dan `GetPrinterW`, level 2
+- [ ] `get_default_printer`, `set_default_printer`: `GetDefaultPrinterW`, `SetDefaultPrinterW`
+- [ ] `get_jobs`, `get_job`: `EnumJobsW` dan `GetJobW`, level 2
+- [ ] `pause_job`, `resume_job`, `restart_job`, `remove_job`: `SetJobW`
+- [ ] Bandingkan setiap field dengan hasil PowerShell sebelum menghapusnya, terutama `printer_status`, `job_status`, dan `submitted_time`.
+
 ### Pembersihan
 
 - [ ] Hapus `bin/sm`, `init()`, `renderer_error_message` beserta testnya, dan `create_temp_pdf` bila tidak terpakai.
@@ -200,7 +250,7 @@ Selesai bila: `git grep -i sumatra` hanya menemukan `CHANGELOG.md` dan dokumen i
 
 ## Fase 3: dokumentasi dan rilis
 
-- [ ] `README.md`: platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.
+- [ ] `README.md`: tabel semua opsi `print_setting` dan field `getPrinterCapabilities`, platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.
 - [ ] `package.json`: perbarui `description` dan `keywords`, hapus `THIRD_PARTY_LICENSES.md` dari `files`.
 - [ ] `.npmignore`: hapus baris `bin`.
 - [ ] `permissions/default.toml`: ganti "Windows default printer" menjadi "default printer".

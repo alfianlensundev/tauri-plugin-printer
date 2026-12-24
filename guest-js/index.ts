@@ -30,14 +30,17 @@ const normalizePrinter = (printer: Printer): Printer => ({
   type: printer.printer_type,
 })
 
-const bytesToBase64 = (bytes: Uint8Array): string => {
-  let binary = ''
-  const chunkSize = 0x8000
-  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
-    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize))
-  }
-  return btoa(binary)
-}
+// FileReader encodes outside the UI thread, so large files do not freeze the window.
+const bytesToBase64 = (bytes: Uint8Array): Promise<string> =>
+  new Promise((resolve, reject) => {
+    const reader = new FileReader()
+    reader.onload = () => {
+      const url = reader.result as string
+      resolve(url.slice(url.indexOf(',') + 1))
+    }
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read the PDF'))
+    reader.readAsDataURL(new Blob([bytes as BlobPart]))
+  })
 
 const base64ToText = (value: string): string => {
   const binary = atob(value)
@@ -52,6 +55,27 @@ const resolvePrinterName = (target: PrinterTarget): string | undefined => {
   if (target.id?.trim()) return base64ToText(target.id.trim())
   return undefined
 }
+
+const plainText = (value: string, label: string): string => {
+  if (value.includes(',')) throw new Error(`${label} cannot contain a comma`)
+  return value
+}
+
+const finite = (value: number, label: string): number => {
+  if (!Number.isFinite(value)) throw new Error(`${label} must be a number`)
+  // Avoids exponents such as 1e-7, which the backend does not accept.
+  return Number(value.toFixed(3))
+}
+
+const positive = (value: number, label: string): number => {
+  if (!(finite(value, label) > 0)) throw new Error(`${label} must be greater than zero`)
+  return finite(value, label)
+}
+
+const buildPaper = (paper: PrintSettings['paper'] = 'A4'): string =>
+  typeof paper === 'string'
+    ? plainText(paper, 'paper')
+    : `${positive(paper.width, 'paper width')}x${positive(paper.height, 'paper height')}mm`
 
 const buildSettings = (settings: PrintSettings = {}): string => {
   const range = settings.range
@@ -70,19 +94,32 @@ const buildSettings = (settings: PrintSettings = {}): string => {
   if (!Number.isInteger(repeat) || repeat < 1) throw new Error('repeat must be a positive integer')
 
   const tray = settings.tray
-  if (typeof tray === 'string' && tray.includes(',')) throw new Error('tray cannot contain a comma')
+  if (typeof tray === 'string') plainText(tray, 'tray')
+
+  const { scale, offset, pages_per_sheet: pagesPerSheet } = settings
+  if (pagesPerSheet !== undefined && ![1, 2, 4, 6, 9, 16].includes(pagesPerSheet)) {
+    throw new Error('pages_per_sheet must be 1, 2, 4, 6, 9, or 16')
+  }
 
   return [
     rangeValue,
     settings.page_subset ?? '',
-    `paper=${settings.paper ?? 'A4'}`,
+    `paper=${buildPaper(settings.paper)}`,
+    settings.media_type ? `type=${plainText(settings.media_type, 'media_type')}` : '',
     settings.method ?? 'simplex',
-    settings.scale ?? 'noscale',
+    typeof scale === 'number' ? `scale=${positive(scale, 'scale')}` : scale ?? 'noscale',
     settings.orientation ?? 'portrait',
     settings.color_type ?? 'color',
     settings.collate === undefined ? '' : settings.collate ? 'collate' : 'nocollate',
     tray === undefined ? '' : `bin=${tray}`,
     settings.center ? 'center' : '',
+    settings.quality ? `quality=${settings.quality}` : '',
+    pagesPerSheet === undefined ? '' : `nup=${pagesPerSheet}`,
+    settings.reverse ? 'reverse' : '',
+    settings.auto_rotate === false ? 'norotate' : '',
+    offset?.x === undefined ? '' : `offset-x=${finite(offset.x, 'offset')}`,
+    offset?.y === undefined ? '' : `offset-y=${finite(offset.y, 'offset')}`,
+    settings.job_name ? `title=${encodeURIComponent(settings.job_name)}` : '',
     `${repeat}x`,
   ].filter(Boolean).join(',')
 }
@@ -125,7 +162,7 @@ export async function printFile(options: PrintFileOptions): Promise<PrintResult>
     }
     return command<PrintResult>('print_pdf_data', {
       printerName,
-      data: bytesToBase64(bytes),
+      data: await bytesToBase64(bytes),
       settings,
     })
   }
@@ -259,6 +296,13 @@ const waitForImages = async (root: HTMLElement): Promise<void> => {
   )
 }
 
+// toBlob compresses outside the UI thread, unlike toDataURL.
+const canvasToJpeg = async (canvas: HTMLCanvasElement): Promise<Uint8Array> => {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.95))
+  if (!blob) throw new Error('Failed to render the document')
+  return new Uint8Array(await blob.arrayBuffer())
+}
+
 const renderElement = async (element: HTMLElement, options: PrintOptions): Promise<PrintResult> => {
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;left:-100000px;top:0;background:#fff'
@@ -290,7 +334,7 @@ const renderElement = async (element: HTMLElement, options: PrintOptions): Promi
       unit: 'px',
       format: [width, height],
     })
-    pdf.addImage(canvas.toDataURL('image/jpeg', 0.95), 'JPEG', 0, 0, width, height)
+    pdf.addImage(await canvasToJpeg(canvas), 'JPEG', 0, 0, width, height)
     return printFile({
       ...options,
       file: pdf.output('arraybuffer'),

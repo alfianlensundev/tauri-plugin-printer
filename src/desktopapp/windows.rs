@@ -10,6 +10,7 @@ use std::{
 use base64::{engine::general_purpose, Engine as _};
 use sysinfo::System;
 
+use super::input::{decode_id, require_non_empty, validate_job_id, validate_pdf_bytes};
 use crate::{
     Error, PrintJob, PrintJobRaw, PrintResult, PrinterCapabilities, PrinterCapabilitiesRaw,
     PrinterItem, PrinterRaw, Result,
@@ -17,9 +18,10 @@ use crate::{
 
 const PRINTER_FIELDS: &str = "Name, DriverName, JobCount, PrintProcessor, PortName, ShareName, ComputerName, PrinterStatus, Shared, Type, Priority";
 
-pub fn init() -> Result<PathBuf> {
+/// Extracts the bundled renderer so that a failure surfaces at startup.
+pub fn init() -> Result<()> {
     let directory = plugin_temp_dir()?;
-    let executable = directory.join("sm.exe");
+    let executable = renderer_path()?;
     let bytes = include_bytes!("../../bin/sm");
 
     let needs_write = fs::metadata(&executable)
@@ -34,7 +36,7 @@ pub fn init() -> Result<PathBuf> {
         fs::rename(temporary, &executable)?;
     }
 
-    Ok(executable)
+    Ok(())
 }
 
 pub fn get_printers() -> Result<Vec<PrinterItem>> {
@@ -166,7 +168,6 @@ pub fn create_temp_pdf(data: &str, filename: &str) -> Result<PathBuf> {
 }
 
 pub fn print_pdf(
-    executable: &Path,
     printer_name: Option<&str>,
     path: &Path,
     settings: &str,
@@ -182,7 +183,7 @@ pub fn print_pdf(
     File::open(path)?.read_exact(&mut header)?;
     validate_pdf_bytes(&header)?;
 
-    let mut command = Command::new(executable);
+    let mut command = Command::new(renderer_path()?);
     match printer_name
         .map(str::trim)
         .filter(|value| !value.is_empty())
@@ -227,7 +228,6 @@ pub fn print_pdf(
 }
 
 pub fn print_pdf_data(
-    executable: &Path,
     printer_name: Option<&str>,
     data: &str,
     settings: &str,
@@ -241,7 +241,7 @@ pub fn print_pdf_data(
             .as_nanos()
     );
     let path = create_temp_pdf(data, &filename)?;
-    let result = print_pdf(executable, printer_name, &path, settings, false);
+    let result = print_pdf(printer_name, &path, settings, false);
     let _ = fs::remove_file(path);
     result
 }
@@ -347,40 +347,6 @@ fn powershell(script: &str, environment: &[(&str, &str)]) -> Result<String> {
     Ok(String::from_utf8(output.stdout)?.trim().to_owned())
 }
 
-fn decode_id(id: &str, label: &str) -> Result<String> {
-    require_non_empty(id, &format!("{label} id"))?;
-    let decoded = general_purpose::STANDARD.decode(id)?;
-    let value = String::from_utf8(decoded)?;
-    require_non_empty(&value, &format!("decoded {label} name"))?;
-    Ok(value)
-}
-
-fn validate_job_id(job_id: i32) -> Result<()> {
-    if job_id <= 0 {
-        Err(Error::InvalidInput(
-            "job id must be greater than zero".into(),
-        ))
-    } else {
-        Ok(())
-    }
-}
-
-fn require_non_empty(value: &str, label: &str) -> Result<()> {
-    if value.trim().is_empty() {
-        Err(Error::InvalidInput(format!("{label} cannot be empty")))
-    } else {
-        Ok(())
-    }
-}
-
-fn validate_pdf_bytes(bytes: &[u8]) -> Result<()> {
-    if bytes.len() < 5 || &bytes[..5] != b"%PDF-" {
-        Err(Error::InvalidInput("only PDF files are supported".into()))
-    } else {
-        Ok(())
-    }
-}
-
 fn renderer_error_message(code: Option<i32>) -> &'static str {
     match code {
         Some(2) => "PDF renderer could not open the file",
@@ -390,6 +356,10 @@ fn renderer_error_message(code: Option<i32>) -> &'static str {
         Some(6) => "printing is disabled by policy",
         _ => "PDF renderer failed",
     }
+}
+
+fn renderer_path() -> Result<PathBuf> {
+    Ok(plugin_temp_dir()?.join("sm.exe"))
 }
 
 fn plugin_temp_dir() -> Result<PathBuf> {
@@ -424,21 +394,6 @@ fn empty_array_if_blank(value: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn validates_pdf_signature() {
-        assert!(validate_pdf_bytes(b"%PDF-1.7").is_ok());
-        assert!(validate_pdf_bytes(b"not a PDF").is_err());
-        assert!(validate_pdf_bytes(b"").is_err());
-    }
-
-    #[test]
-    fn decodes_unicode_printer_id() {
-        let name = "Printer Kasir – Depan";
-        let id = general_purpose::STANDARD.encode(name.as_bytes());
-        assert_eq!(decode_id(&id, "printer").unwrap(), name);
-        assert!(decode_id("not-base64", "printer").is_err());
-    }
 
     #[test]
     fn maps_renderer_exit_codes() {

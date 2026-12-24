@@ -17,35 +17,6 @@ pub struct PrinterItem {
     pub is_default: bool,
 }
 
-#[derive(Debug, Deserialize)]
-#[cfg(target_os = "windows")]
-pub(crate) struct PrinterRaw {
-    #[serde(rename = "Name")]
-    pub name: Option<String>,
-    #[serde(rename = "DriverName")]
-    pub driver_name: Option<String>,
-    #[serde(rename = "JobCount")]
-    pub job_count: Option<i32>,
-    #[serde(rename = "PrintProcessor")]
-    pub print_processor: Option<String>,
-    #[serde(rename = "PortName")]
-    pub port_name: Option<String>,
-    #[serde(rename = "ShareName")]
-    pub share_name: Option<String>,
-    #[serde(rename = "ComputerName")]
-    pub computer_name: Option<String>,
-    #[serde(rename = "PrinterStatus")]
-    pub printer_status: Option<i32>,
-    #[serde(rename = "Shared")]
-    pub shared: Option<bool>,
-    #[serde(rename = "Type")]
-    pub printer_type: Option<i32>,
-    #[serde(rename = "Priority")]
-    pub priority: Option<i32>,
-    #[serde(rename = "IsDefault")]
-    pub is_default: Option<bool>,
-}
-
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct PrintJob {
     pub id: String,
@@ -63,39 +34,6 @@ pub struct PrintJob {
     pub priority: Option<i32>,
     pub submitted_time: Option<String>,
     pub job_status: i32,
-}
-
-#[derive(Debug, Deserialize)]
-#[cfg(target_os = "windows")]
-pub(crate) struct PrintJobRaw {
-    #[serde(rename = "DocumentName")]
-    pub document_name: Option<String>,
-    #[serde(rename = "Id")]
-    pub id: Option<i32>,
-    #[serde(rename = "TotalPages")]
-    pub total_pages: Option<i32>,
-    #[serde(rename = "Position")]
-    pub position: Option<i32>,
-    #[serde(rename = "Size")]
-    pub size: Option<i64>,
-    #[serde(rename = "UserName")]
-    pub username: Option<String>,
-    #[serde(rename = "PagesPrinted")]
-    pub pages_printed: Option<i32>,
-    #[serde(rename = "JobTime")]
-    pub job_time: Option<i64>,
-    #[serde(rename = "ComputerName")]
-    pub computer_name: Option<String>,
-    #[serde(rename = "Datatype")]
-    pub data_type: Option<String>,
-    #[serde(rename = "PrinterName")]
-    pub printer_name: Option<String>,
-    #[serde(rename = "Priority")]
-    pub priority: Option<i32>,
-    #[serde(rename = "SubmittedTime")]
-    pub submitted_time: Option<String>,
-    #[serde(rename = "JobStatus")]
-    pub job_status: Option<i32>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
@@ -128,21 +66,6 @@ pub struct PrinterPaper {
 pub struct PrinterChoice {
     pub name: String,
     pub label: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-#[cfg(target_os = "windows")]
-pub(crate) struct PrinterCapabilitiesRaw {
-    #[serde(rename = "PrinterName")]
-    pub printer_name: Option<String>,
-    #[serde(rename = "Color")]
-    pub color: Option<bool>,
-    #[serde(rename = "Collate")]
-    pub collate: Option<bool>,
-    #[serde(rename = "DuplexingMode")]
-    pub duplexing_mode: Option<String>,
-    #[serde(rename = "PaperSize")]
-    pub paper_size: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]

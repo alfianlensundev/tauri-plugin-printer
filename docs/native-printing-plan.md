@@ -5,7 +5,7 @@ Tujuan:
 1. Windows tidak lagi bergantung pada SumatraPDF (`bin/sm`, 13 MB, GPLv3/AGPLv3).
 2. macOS didukung, dengan API JavaScript dan Rust yang sama.
 
-Status: **Fase 0 sudah di `main`. Fase 1 sudah ditulis di `feat/macos-cups`, sisa uji fisik dan CI.** Fase 2 belum dimulai. Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
+Status: **Fase 0 dan 1 sudah di `main`, sisa Fase 1 adalah uji fisik. Fase 2 sudah ditulis di `feat/windows-native`, sisa uji fisik, pembanding dengan versi 2.0.3, dan CI.** Dokumen ini adalah satu-satunya serah terima antara laptop Mac dan PC Windows, jadi centang tugasnya di sini setiap kali selesai.
 
 ## Ringkasan
 
@@ -176,6 +176,12 @@ Selesai bila: semua command bekerja di macOS dan `cargo test` serta `clippy` ber
 
 ## Fase 2: backend Windows (PC Windows)
 
+- `src/desktopapp/windows.rs`: perintah plugin
+- `src/desktopapp/windows/spooler.rs`: printer, antrean, dan data mentah lewat winspool
+- `src/desktopapp/windows/device.rs`: kemampuan driver dan `DEVMODEW`
+- `src/desktopapp/windows/document.rs`: render PDF dan pengiriman lewat GDI
+- `src/desktopapp/windows/bluetooth.rs`: nama perangkat untuk port Bluetooth
+
 Dua bagian: jalur cetak PDF, lalu daftar printer dan antrean.
 
 Opsi cetak sudah di-parse dan dihitung oleh `print_settings.rs`. Backend Windows cukup memanggil `PrintSettings::parse`, `select_pages`, dan `place_pages`, lalu memakai hasilnya. Contoh pemakaiannya ada di `src/desktopapp/macos/document.rs`.
@@ -189,26 +195,27 @@ Gunakan `windows` 0.62, versi yang sama dengan yang ditarik Tauri 2.13, supaya t
 windows = { version = "0.62", features = [
   "Data_Pdf", "Foundation", "Graphics_Imaging", "Storage_Streams", "UI",
   "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing",
-  "Win32_Storage_Xps", "Win32_System_WinRT",
+  "Win32_Storage_Xps", "Win32_Security", "Win32_System_Registry",
+  "Win32_System_Time", "Win32_System_WinRT",
 ] }
 ```
 
 ### Alur cetak
 
-- [ ] Jalankan seluruh proses di thread khusus dengan `RoInitialize(RO_INIT_MULTITHREADED)`. API Rust bisa dipanggil dari thread UI, dan menunggu operasi async WinRT di sana berisiko macet.
-- [ ] Nama printer: pakai yang diberikan, atau `GetDefaultPrinterW`. Validasi dengan `OpenPrinterW`; kode 1801 menjadi `Error::PrinterNotFound`.
-- [ ] Ambil `DEVMODEW` lewat `DocumentPropertiesW`, terapkan setting, lalu panggil lagi dengan `DM_IN_BUFFER | DM_OUT_BUFFER` agar driver memvalidasinya. Buffer harus sejajar (misalnya `Vec<u64>`) dan memuat `dmDriverExtra`.
+- [x] Jalankan seluruh proses di thread khusus dengan `RoInitialize(RO_INIT_MULTITHREADED)`. API Rust bisa dipanggil dari thread UI, dan menunggu operasi async WinRT di sana berisiko macet.
+- [x] Nama printer: pakai yang diberikan, atau `GetDefaultPrinterW`. Validasi dengan `OpenPrinterW`; kode 1801 menjadi `Error::PrinterNotFound`.
+- [x] Ambil `DEVMODEW` lewat `DocumentPropertiesW`, terapkan setting, lalu panggil lagi dengan `DM_IN_BUFFER | DM_OUT_BUFFER` agar driver memvalidasinya. Buffer harus sejajar (misalnya `Vec<u64>`) dan memuat `dmDriverExtra`.
   - Saat mengisi `dmPaperSize`, hapus bit `DM_PAPERLENGTH`, `DM_PAPERWIDTH`, dan `DM_FORMNAME`.
   - Nama baki dicari lewat `DeviceCapabilitiesW` dengan `DC_BINNAMES` dan `DC_BINS`.
   - Jika jumlah salinan melebihi `DC_COPIES`, kirim satu pekerjaan per salinan.
-- [ ] Muat PDF dari byte ke `InMemoryRandomAccessStream`, lalu `PdfDocument::LoadFromStreamAsync`. Dengan begitu `print_pdf_data` tidak lagi butuh file sementara.
-- [ ] `CreateDCW`, lalu baca `LOGPIXELSX/Y`, `PHYSICALWIDTH/HEIGHT`, `PHYSICALOFFSETX/Y`, dan `HORZRES/VERTRES`.
-- [ ] Render tiap halaman dengan `RenderWithOptionsToStreamAsync` pada ukuran piksel tujuan, latar putih, dan encoder BMP (PNG lambat untuk halaman besar). Baca hasilnya dengan `BitmapDecoder` sebagai BGRA8, dan pakai dimensi yang dilaporkan decoder.
-- [ ] Batasi render sekitar 40 juta piksel dan 8192 piksel per sisi. A4 pada 1200 DPI tanpa batas memakan lebih dari 500 MB; biarkan GDI yang memperbesar sisanya.
-- [ ] Render dulu, baru `StartPage`. Kirim lewat `StretchDIBits` per pita agar driver tidak menerima satu bitmap raksasa.
-- [ ] Panggil `AbortDoc` bila gagal di tengah, dan lepaskan semua handle lewat `Drop`.
+- [x] Muat PDF dari byte ke `InMemoryRandomAccessStream`, lalu `PdfDocument::LoadFromStreamAsync`. Dengan begitu `print_pdf_data` tidak lagi butuh file sementara.
+- [x] `CreateDCW`, lalu baca `LOGPIXELSX/Y`, `PHYSICALWIDTH/HEIGHT`, `PHYSICALOFFSETX/Y`, dan `HORZRES/VERTRES`.
+- [x] Render tiap halaman dengan `RenderWithOptionsToStreamAsync` pada ukuran piksel tujuan, latar putih, dan encoder BMP (PNG lambat untuk halaman besar). Baca hasilnya dengan `BitmapDecoder` sebagai BGRA8, dan pakai dimensi yang dilaporkan decoder.
+- [x] Batasi render sekitar 40 juta piksel dan 8192 piksel per sisi. A4 pada 1200 DPI tanpa batas memakan lebih dari 500 MB; biarkan GDI yang memperbesar sisanya.
+- [x] Render dulu, baru `StartPage`. Kirim lewat `StretchDIBits` per pita agar driver tidak menerima satu bitmap raksasa.
+- [x] Panggil `AbortDoc` bila gagal di tengah, dan lepaskan semua handle lewat `Drop`.
 
-Catatan: `PdfPage::Size` memakai satuan 1/96 inci dan sudah memperhitungkan `/Rotate`. Pastikan dengan test.
+Catatan: `PdfPage::Size` memakai satuan 1/96 inci dan sudah memperhitungkan `/Rotate`. Sudah dipastikan dengan test.
 
 ### Opsi ke `DEVMODEW`
 
@@ -221,32 +228,39 @@ Catatan: `PdfPage::Size` memakai satuan 1/96 inci dan sudah memperhitungkan `/Ro
 | `collate` | `dmCollate` |
 | `title` | `DOCINFOW.lpszDocName` |
 
-- [ ] Isi field baru `PrinterCapabilities` dari `DeviceCapabilitiesW`: `supports_color`, `supports_duplex`, `supported_papers` (`DC_PAPERNAMES` dan `DC_PAPERSIZE`), `supported_trays`, `supported_media_types`. Sekarang nilainya `None` di Windows.
+- [x] Isi field baru `PrinterCapabilities` dari `DeviceCapabilitiesW`: `supports_color`, `supports_duplex`, `supported_papers` (`DC_PAPERNAMES` dan `DC_PAPERSIZE`), `supported_trays`, `supported_media_types`.
 
 ### Printer dan antrean tanpa PowerShell
 
 Setiap panggilan sekarang menjalankan `powershell.exe`. Itu lambat, dan karena dijalankan tanpa `CREATE_NO_WINDOW`, jendela konsol bisa berkedip di aplikasi GUI. Ganti dengan API winspool:
 
-- [ ] `get_printers`, `get_printer_by_name`: `EnumPrintersW` dan `GetPrinterW`, level 2
-- [ ] `get_default_printer`, `set_default_printer`: `GetDefaultPrinterW`, `SetDefaultPrinterW`
-- [ ] `get_jobs`, `get_job`: `EnumJobsW` dan `GetJobW`, level 2
-- [ ] `pause_job`, `resume_job`, `restart_job`, `remove_job`: `SetJobW`
-- [ ] Bandingkan setiap field dengan hasil PowerShell sebelum menghapusnya, terutama `printer_status`, `job_status`, dan `submitted_time`.
+- [x] `get_printers`, `get_printer_by_name`: `EnumPrintersW` dan `GetPrinterW`, level 2
+- [x] `get_default_printer`, `set_default_printer`: `GetDefaultPrinterW`, `SetDefaultPrinterW`
+- [x] `get_jobs`, `get_job`: `EnumJobsW` dan `GetJobW`, level 2
+- [x] `pause_job`, `resume_job`, `restart_job`, `remove_job`: `SetJobW`
+- [x] Bandingkan setiap field dengan hasil PowerShell sebelum menghapusnya, terutama `printer_status`, `job_status`, dan `submitted_time`. Hasilnya sama, dengan dua perbedaan yang disengaja: `computer_name` pekerjaan kini berisi nama komputer pengirim (dulu kosong), dan nama dokumen dengan huruf non-ASCII tidak lagi rusak.
 
 ### Pembersihan
 
-- [ ] Hapus `bin/sm`, `init()`, `renderer_error_message` beserta testnya, dan `create_temp_pdf` bila tidak terpakai.
-- [ ] Hapus `THIRD_PARTY_LICENSES.md`. Isinya hanya tentang SumatraPDF.
-- [ ] Jangan otomatis menghapus `%TEMP%\tauri-plugin-printer\sm.exe`. Aplikasi lain dengan versi plugin lama mungkin masih memakainya.
+- [x] Hapus `bin/sm`, `init()`, `renderer_error_message` beserta testnya, dan `create_temp_pdf` bila tidak terpakai.
+- [x] Hapus bagian SumatraPDF dari `THIRD_PARTY_LICENSES.md`. Filenya tetap ada karena memuat lisensi `serialport`.
+- [x] Jangan otomatis menghapus `%TEMP%\tauri-plugin-printer\sm.exe`. Aplikasi lain dengan versi plugin lama mungkin masih memakainya.
+
+### Perilaku yang ditemukan saat pengujian
+
+- Driver mengganti ukuran kertas khusus yang tidak didukung tanpa melapor, misalnya menjadi A4. Karena itu `device.rs` membandingkan ukurannya lagi setelah validasi driver.
+- "Microsoft Print to PDF" tidak mendukung salinan (`DC_COPIES` = 1), jadi setiap salinan menjadi pekerjaan dan dialog simpan tersendiri.
+- `EndDocPrinter` pada printer itu menunggu selama pekerjaannya dijeda.
+- Belum diuji: `restart_job`, `set_default_printer`, dan PDF berkata sandi.
 
 ### Pengujian
 
-- [ ] Test otomatis: PDF kecil dirender, lalu ukuran dan pikselnya diperiksa.
-- [ ] Test ujung ke ujung, ditandai `#[ignore]`: cetak ke "Microsoft Print to PDF" dengan `DOCINFOW.lpszOutput` berisi path file, sehingga tidak muncul dialog simpan.
+- [x] Test otomatis: PDF kecil dirender, lalu ukuran dan pikselnya diperiksa.
+- [x] Test ujung ke ujung, ditandai `#[ignore]`: cetak ke "Microsoft Print to PDF" dengan `DOCINFOW.lpszOutput` berisi path file, sehingga tidak muncul dialog simpan. Jalankan dengan `cargo test -- --ignored`.
 - [ ] Bandingkan dengan versi 2.0.3 memakai PDF yang sama: A4 biasa, landscape, struk 80 mm, dan label.
 - [ ] Uji fisik di printer struk: teks kecil, barcode, dan QR. Hasil render memakai anti-alias, dan driver hitam-putih bisa membuat tepinya kabur. Jika barcode sulit terbaca, tambahkan ambang hitam-putih untuk printer 1-bit.
 
-Selesai bila: `git grep -i sumatra` hanya menemukan `CHANGELOG.md` dan dokumen ini, dan CI Windows hijau.
+Selesai bila: `git grep -i sumatra` hanya menemukan `README.md` (diperbarui di Fase 3), `CHANGELOG.md`, dan dokumen ini, dan CI Windows hijau.
 
 ## Printer POS
 
@@ -254,18 +268,18 @@ Struk dikirim sebagai perintah ESC/POS tanpa driver. `guest-js/receipt.ts` menyu
 
 - [x] macOS: diuji dengan printer tiruan lewat jaringan, port serial tiruan, dan antrean CUPS. Byte yang diterima sama persis.
 - [x] Antrean AirPrint ditolak dengan error, karena CUPS melaporkan sukses padahal printer menolak data mentah.
-- [ ] Windows, kode sudah ditulis tetapi baru lolos pemeriksaan tipe:
-  - [ ] Cetak lewat `{ type: 'system' }` (`src/desktopapp/windows/spooler.rs`), dengan nama printer dan dengan printer bawaan.
-  - [ ] Bila driver printer bertipe v4, coba tipe data `XPS_PASS` sebagai pengganti `RAW`.
+- [ ] Windows:
+  - [x] Cetak lewat `{ type: 'system' }` (`src/desktopapp/windows/spooler.rs`). Byte yang diterima sama persis, diuji dengan "Microsoft Print to PDF" yang berdriver v4.
+  - [x] Driver v4 memakai tipe data `XPS_PASS`. Dengan `RAW`, datanya tidak sampai.
   - [ ] Cetak ke port COM Bluetooth dan USB.
-  - [ ] `getPosPorts` menandai port Bluetooth sebagai `bluetooth` dengan nama perangkatnya. Sekarang port itu muncul sebagai `serial`.
+  - [x] `getPosPorts` menandai port Bluetooth sebagai `bluetooth` dengan nama perangkatnya, dari registry. Baru diuji dengan registry tiruan.
 - [ ] Uji dengan printer Bluetooth sungguhan di Mac dan Windows.
 - [ ] Bluetooth Low Energy dengan crate `btleplug`, sebagai varian baru `PosConnection`. Aplikasi macOS perlu `NSBluetoothAlwaysUsageDescription` di `Info.plist`.
 
 ## Fase 3: dokumentasi dan rilis
 
 - [ ] `README.md`: tabel semua opsi `print_setting` dan field `getPrinterCapabilities`, platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.
-- [ ] `package.json`: perbarui `description` dan `keywords`, hapus `THIRD_PARTY_LICENSES.md` dari `files`.
+- [ ] `package.json`: perbarui `description` dan `keywords`.
 - [ ] `.npmignore`: hapus baris `bin`.
 - [ ] `permissions/default.toml`: ganti "Windows default printer" menjadi "default printer".
 - [ ] `CHANGELOG.md`: fitur baru dan daftar perubahan perilaku di atas.

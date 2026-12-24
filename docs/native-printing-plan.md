@@ -260,7 +260,7 @@ Setiap panggilan sekarang menjalankan `powershell.exe`. Itu lambat, dan karena d
 - [ ] Bandingkan dengan versi 2.0.3 memakai PDF yang sama: A4 biasa, landscape, struk 80 mm, dan label.
 - [ ] Uji fisik di printer struk: teks kecil, barcode, dan QR. Hasil render memakai anti-alias, dan driver hitam-putih bisa membuat tepinya kabur. Jika barcode sulit terbaca, tambahkan ambang hitam-putih untuk printer 1-bit.
 
-Selesai bila: `git grep -i sumatra` hanya menemukan `README.md` (diperbarui di Fase 3), `CHANGELOG.md`, dan dokumen ini, dan CI Windows hijau.
+Selesai bila: `git grep -i sumatra` hanya menemukan `CHANGELOG.md` dan dokumen ini, dan CI Windows hijau.
 
 ## Printer POS
 
@@ -278,11 +278,11 @@ Struk dikirim sebagai perintah ESC/POS tanpa driver. `guest-js/receipt.ts` menyu
 
 ## Fase 3: dokumentasi dan rilis
 
-- [ ] `README.md`: tabel semua opsi `print_setting` dan field `getPrinterCapabilities`, platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.
-- [ ] `package.json`: perbarui `description` dan `keywords`.
-- [ ] `.npmignore`: hapus baris `bin`.
-- [ ] `permissions/default.toml`: ganti "Windows default printer" menjadi "default printer".
-- [ ] `CHANGELOG.md`: fitur baru dan daftar perubahan perilaku di atas.
+- [x] `README.md`: tabel semua opsi `print_setting` dan field `getPrinterCapabilities`, platform yang didukung, hapus bagian Third-party software, jelaskan entitlement macOS dan perbedaan antarplatform.
+- [x] `package.json`: perbarui `description` dan `keywords`.
+- [x] `.npmignore`: hapus baris `bin`.
+- [x] `permissions/default.toml`: ganti "Windows default printer" menjadi "default printer".
+- [x] `CHANGELOG.md`: fitur baru dan daftar perubahan perilaku di atas. Hapus "(unreleased)" saat rilis.
 - [ ] `publish.yml`: tambahkan verifikasi macOS sebagai syarat publish.
 - [ ] Rilis sebagai `2.1.0` lewat `scripts/release.sh`.
 

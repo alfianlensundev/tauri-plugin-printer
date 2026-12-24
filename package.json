@@ -2,7 +2,7 @@
   "name": "tauri-plugin-printer",
   "version": "2.0.3",
   "author": "Alfian Lensun <alfianlensundev@gmail.com>",
-  "description": "Tauri v2 plugin for printer discovery, PDF/HTML printing, and print queue management on Windows",
+  "description": "Tauri v2 plugin for printer discovery, PDF/HTML and receipt printing, and print queue management on Windows and macOS",
   "license": "MIT",
   "repository": {
     "type": "git",
@@ -13,7 +13,11 @@
     "tauri-plugin",
     "printer",
     "printing",
-    "windows"
+    "windows",
+    "macos",
+    "receipt",
+    "escpos",
+    "thermal-printer"
   ],
   "type": "module",
   "types": "./dist-js/index.d.ts",

@@ -444,7 +444,7 @@ Allows pausing, resuming, restarting, and removing print jobs
 </td>
 <td>
 
-Allows changing the Windows default printer
+Allows changing the default printer
 
 </td>
 </tr>

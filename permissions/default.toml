@@ -28,3 +28,8 @@ permissions = [
 identifier = "default-printer-management"
 description = "Allows changing the Windows default printer"
 permissions = ["allow-set-default-printer"]
+
+[[set]]
+identifier = "pos-printing"
+description = "Allows listing serial and Bluetooth ports, and sending any data to printers, ports, and network hosts"
+permissions = ["allow-get-pos-ports", "allow-print-raw"]

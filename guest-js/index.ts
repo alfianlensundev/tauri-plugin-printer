@@ -5,10 +5,12 @@ import { jobStatus } from './consts'
 import type {
   BinaryData,
   JobStatus,
+  PosPort,
   PrintData,
   PrintFileOptions,
   PrintJob,
   PrintOptions,
+  PrintRawOptions,
   PrintResult,
   PrintSettings,
   PrintStyle,
@@ -19,6 +21,7 @@ import type {
 } from './types'
 
 export type * from './types'
+export { Receipt } from './receipt'
 
 type RawPrintJob = Omit<PrintJob, 'job_status'> & { job_status: number }
 
@@ -38,7 +41,7 @@ const bytesToBase64 = (bytes: Uint8Array): Promise<string> =>
       const url = reader.result as string
       resolve(url.slice(url.indexOf(',') + 1))
     }
-    reader.onerror = () => reject(reader.error ?? new Error('Failed to read the PDF'))
+    reader.onerror = () => reject(reader.error ?? new Error('Failed to read the data'))
     reader.readAsDataURL(new Blob([bytes as BlobPart]))
   })
 
@@ -303,14 +306,22 @@ const canvasToJpeg = async (canvas: HTMLCanvasElement): Promise<Uint8Array> => {
   return new Uint8Array(await blob.arrayBuffer())
 }
 
-const renderElement = async (element: HTMLElement, options: PrintOptions): Promise<PrintResult> => {
+// Elements only have a size while they are in the document.
+const withAttached = async <T>(element: HTMLElement, task: () => Promise<T>): Promise<T> => {
   const host = document.createElement('div')
   host.style.cssText = 'position:fixed;left:-100000px;top:0;background:#fff'
   host.appendChild(element)
   document.body.appendChild(host)
-
   try {
     await waitForImages(element)
+    return await task()
+  } finally {
+    host.remove()
+  }
+}
+
+const renderElement = (element: HTMLElement, options: PrintOptions): Promise<PrintResult> =>
+  withAttached(element, async () => {
     if (options.preview) {
       const html = `<!doctype html><html><head><meta charset="utf-8"><title>Print Preview</title></head><body>${element.outerHTML}</body></html>`
       new WebviewWindow(`printer-preview-${Date.now()}`, {
@@ -339,9 +350,14 @@ const renderElement = async (element: HTMLElement, options: PrintOptions): Promi
       ...options,
       file: pdf.output('arraybuffer'),
     })
-  } finally {
-    host.remove()
-  }
+  })
+
+const createHtml = (html: string, width: number): HTMLElement => {
+  const wrapper = document.createElement('div')
+  wrapper.style.width = `${width}px`
+  wrapper.style.background = '#fff'
+  wrapper.innerHTML = html
+  return wrapper
 }
 
 export async function printData(data: PrintData[], options: PrintOptions = {}): Promise<PrintResult> {
@@ -349,11 +365,38 @@ export async function printData(data: PrintData[], options: PrintOptions = {}): 
 }
 
 export async function printHtml(html: string, options: PrintOptions = {}): Promise<PrintResult> {
-  const wrapper = document.createElement('div')
-  wrapper.style.width = `${options.page_size?.width ?? 300}px`
-  wrapper.style.background = '#fff'
-  wrapper.innerHTML = html
-  return renderElement(wrapper, options)
+  return renderElement(createHtml(html, options.page_size?.width ?? 300), options)
+}
+
+/**
+ * Lists serial ports and paired Bluetooth devices. These are not necessarily
+ * printers, so let the user choose.
+ */
+export async function getPosPorts(): Promise<PosPort[]> {
+  return command<PosPort[]>('get_pos_ports')
+}
+
+/**
+ * Sends a `Receipt` or other printer commands unchanged to a receipt printer.
+ *
+ * Do not simply repeat a failed call: part of the receipt may have printed.
+ */
+export async function printRaw({ connection, data, job_name: jobName }: PrintRawOptions): Promise<PrintResult> {
+  const bytes = 'encode' in data ? data.encode() : asBytes(data)
+  return command<PrintResult>('print_raw', { connection, data: await bytesToBase64(bytes), jobName })
+}
+
+/**
+ * Draws HTML or structured data for `Receipt.image`. `width` is in dots; use
+ * `receipt.dots`. One CSS pixel becomes two dots.
+ */
+export async function renderReceipt(content: string | PrintData[], width: number): Promise<HTMLCanvasElement> {
+  const element = typeof content === 'string' ? createHtml(content, width / 2) : await createDocument(content)
+  element.style.width = `${width / 2}px`
+  return withAttached(element, async () => {
+    const { default: html2canvas } = await import('html2canvas')
+    return html2canvas(element, { scale: 2, useCORS: true, backgroundColor: '#ffffff' })
+  })
 }
 
 const describeJobStatus = (code: number): JobStatus => {

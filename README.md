@@ -11,6 +11,7 @@ Printer discovery, PDF/HTML printing, printer configuration, and print-queue man
 - Read color, collate, duplex, and paper configuration.
 - Print an existing PDF path or in-memory PDF bytes.
 - Render structured text, images, tables, QR codes, barcodes, or arbitrary HTML to PDF and print it.
+- Send ESC/POS receipts to Bluetooth, network, serial, USB, and installed POS printers.
 - List, inspect, pause, resume, restart, and remove spooler jobs.
 - Validate printer ids, job ids, PDF signatures, and command failures without panics.
 - Tauri v2 permissions separated into read, print, queue-management, and default-printer-management groups.
@@ -50,13 +51,14 @@ Read-only commands are included in `printer:default`. Printing and mutations mus
     "core:default",
     "printer:default",
     "printer:printing",
+    "printer:pos-printing",
     "printer:job-management",
     "printer:default-printer-management"
   ]
 }
 ```
 
-Only grant the groups that the application actually uses.
+Only grant the groups that the application actually uses. `printer:pos-printing` lets the webview send any data to printers, serial ports, and network hosts, so do not grant it to windows that load untrusted content.
 
 ## Printer discovery and configuration
 
@@ -138,6 +140,60 @@ await printHtml('<h1>Shipping label</h1><p>Order #1042</p>', {
 
 Set `preview: true` to open a preview Webview instead of submitting a print job. Preview-window creation may require the corresponding Tauri core webview permission in the application.
 
+## Receipt (POS) printers
+
+`Receipt` builds ESC/POS commands, and `printRaw` sends them without a driver. This is faster and sharper than PDF, and can cut the paper and open the cash drawer.
+
+```ts
+import { Receipt, printRaw } from 'tauri-plugin-printer'
+
+const receipt = new Receipt({ columns: 32 }) // 58 mm paper; use 48 or 42 for 80 mm
+  .text('WARUNG KOPI', { align: 'center', bold: true, size: 2 })
+  .divider()
+  .row(['Kopi susu', '2', '36.000'])
+  .row(['Total', 'Rp36.000'], { bold: true })
+  .qrCode('https://example.com/orders/1042', { align: 'center' })
+  .barcode('ORDER-1042', { align: 'center' })
+  .feed(2)
+  .cut()
+  .openDrawer()
+
+await printRaw({ connection: { type: 'network', host: '192.168.1.50' }, data: receipt })
+```
+
+| Printer | `connection` |
+|---|---|
+| Bluetooth Classic | `{ type: 'bluetooth', port: '/dev/cu.MPT-II' }`, or `'COM5'` on Windows |
+| Ethernet or Wi-Fi | `{ type: 'network', host: '192.168.1.50', port: 9100 }` |
+| Serial, or USB that acts as a serial port | `{ type: 'serial', port: 'COM3', baud_rate: 9600 }` |
+| Installed in the operating system, including USB | `{ type: 'system', name: 'Receipt Printer' }` |
+
+Pair a Bluetooth printer in the system settings first. Then let the user pick it:
+
+```ts
+import { getPosPorts } from 'tauri-plugin-printer'
+
+const ports = await getPosPorts() // [{ name: 'MPT-II', connection: { type: 'bluetooth', … } }]
+await printRaw({ connection: ports[0].connection, data: receipt })
+```
+
+- The list also contains ports of other devices, such as headsets. Windows lists Bluetooth printers as `serial`, which works the same.
+- Printers that only support Bluetooth Low Energy are not supported yet.
+- On macOS, a printer installed through AirPrint rejects raw data. Use its network address, or install it with its own driver.
+- If `printRaw` fails, part of the receipt may have printed. Ask before printing it again.
+
+To design a receipt in HTML, print it as an image:
+
+```ts
+import { renderReceipt } from 'tauri-plugin-printer'
+
+const receipt = new Receipt({ columns: 48 })
+const canvas = await renderReceipt('<h1>Receipt</h1><p>Order #1042</p>', receipt.dots)
+await printRaw({ connection, data: receipt.image(canvas, { dither: false }).cut() })
+```
+
+`printRaw` also accepts a `Uint8Array`, for example with ZPL or CPCL for label printers.
+
 ## Print queue
 
 ```ts
@@ -159,7 +215,7 @@ Calling a job action without an id applies it to every currently visible print j
 
 PDF is the best general-purpose route for invoices, labels, reports, and documents because it preserves layout and delegates device-specific work to the Windows driver.
 
-For high-volume thermal/POS printers, RAW ESC/POS, ZPL, or CPCL is faster and produces sharper device-native text and barcodes. It is not included in this release because raw bytes are printer-language-specific and need a separate high-risk permission. A future `printRaw` API should target the Windows spooler directly and require the caller to declare the printer language.
+For high-volume thermal/POS printers, ESC/POS, ZPL, or CPCL is faster and produces sharper device-native text and barcodes. See [Receipt (POS) printers](#receipt-pos-printers).
 
 ## Third-party software
 

@@ -55,6 +55,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
             commands::remove_job,
             commands::print_pdf,
             commands::print_pdf_data,
+            commands::get_pos_ports,
+            commands::print_raw,
         ])
         .setup(|app, api| {
             let printer = desktop::init(app, api)?;

@@ -1,8 +1,10 @@
+use base64::{engine::general_purpose, Engine as _};
 use tauri::{command, AppHandle, Runtime};
 
 use crate::{
-    Error, IdPayload, JobPayload, PrintJob, PrintPdfDataPayload, PrintPdfPayload, PrintResult,
-    PrinterCapabilities, PrinterExt, PrinterItem, PrinterNamePayload, Result,
+    Error, IdPayload, JobPayload, PosPort, PrintJob, PrintPdfDataPayload, PrintPdfPayload,
+    PrintRawPayload, PrintResult, PrinterCapabilities, PrinterExt, PrinterItem, PrinterNamePayload,
+    Result,
 };
 
 async fn blocking<T, F>(task: F) -> Result<T>
@@ -146,6 +148,24 @@ pub(crate) async fn print_pdf_data<R: Runtime>(
             &payload.data,
             &payload.settings,
         )
+    })
+    .await
+}
+
+#[command]
+pub(crate) async fn get_pos_ports<R: Runtime>(app: AppHandle<R>) -> Result<Vec<PosPort>> {
+    blocking(move || app.printer().get_pos_ports()).await
+}
+
+#[command]
+pub(crate) async fn print_raw<R: Runtime>(
+    app: AppHandle<R>,
+    payload: PrintRawPayload,
+) -> Result<PrintResult> {
+    blocking(move || {
+        let data = general_purpose::STANDARD.decode(&payload.data)?;
+        app.printer()
+            .print_raw(&payload.connection, &data, payload.job_name.as_deref())
     })
     .await
 }

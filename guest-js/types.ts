@@ -186,3 +186,91 @@ export interface PrintResult {
   success: boolean
   message: string
 }
+
+/** How to reach a receipt printer. */
+export type PosConnection =
+  /** A printer installed in the operating system. Without `name`, the default one. */
+  | { type: 'system'; name?: string | null }
+  /** A printer on the network. `port` defaults to 9100. */
+  | { type: 'network'; host: string; port?: number }
+  /** A serial port, or a USB printer that acts as one. `baud_rate` defaults to 9600. */
+  | { type: 'serial'; port: string; baud_rate?: number }
+  /** A paired Bluetooth Classic printer. */
+  | { type: 'bluetooth'; port: string }
+
+/** A port that may have a receipt printer behind it. */
+export interface PosPort {
+  name: string
+  /** Pass this to `printRaw`. */
+  connection: PosConnection
+}
+
+export type ReceiptAlign = 'left' | 'center' | 'right'
+
+export interface ReceiptOptions {
+  /**
+   * Characters per line. Usually 48 or 42 for 80 mm paper, and 32 for 58 mm.
+   * Defaults to 48.
+   */
+  columns?: number
+  /**
+   * The printer's number for the Windows-1252 character table. Defaults to 16,
+   * the number Epson uses. Only needed if accented letters print wrongly.
+   */
+  code_page?: number
+}
+
+export interface ReceiptTextStyle {
+  align?: ReceiptAlign
+  bold?: boolean
+  underline?: boolean
+  /** White on black. */
+  invert?: boolean
+  /** 1 to 8 times the normal size. */
+  size?: number | { width?: number; height?: number }
+}
+
+export interface ReceiptCell {
+  text: string
+  /** Width in characters. */
+  width?: number
+  /** Defaults to `right` for the last cell and `left` for the others. */
+  align?: ReceiptAlign
+}
+
+export type ReceiptImage = HTMLCanvasElement | HTMLImageElement | ImageBitmap | ImageData
+
+export interface ReceiptImageOptions {
+  /** Width in dots. Defaults to the full paper width. */
+  width?: number
+  align?: ReceiptAlign
+  /** Simulates shades of gray. Turn it off for text and line art. Defaults to `true`. */
+  dither?: boolean
+}
+
+export interface QrCodeOptions {
+  /** Dots per module, 1 to 16. Defaults to 6. */
+  size?: number
+  error_correction?: 'L' | 'M' | 'Q' | 'H'
+  align?: ReceiptAlign
+}
+
+export interface BarcodeOptions {
+  /** Defaults to `CODE128`. */
+  format?: 'CODE128' | 'CODE39' | 'EAN13' | 'EAN8' | 'UPC-A' | 'ITF'
+  /** Height in dots. Defaults to 80. */
+  height?: number
+  /** Thickness of the thinnest bar, 2 to 6. Defaults to 2. */
+  width?: number
+  /** Prints the value below the bars. Defaults to `true`. */
+  show_text?: boolean
+  align?: ReceiptAlign
+}
+
+export interface PrintRawOptions {
+  connection: PosConnection
+  /** A `Receipt`, or bytes in the printer's own language. */
+  data: BinaryData | { encode(): Uint8Array }
+  /** Name in the print queue, for `system` connections. */
+  job_name?: string
+}

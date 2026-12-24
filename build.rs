@@ -12,6 +12,8 @@ const COMMANDS: &[&str] = &[
     "remove_job",
     "print_pdf",
     "print_pdf_data",
+    "get_pos_ports",
+    "print_raw",
 ];
 
 fn main() {

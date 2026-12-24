@@ -740,11 +740,12 @@ impl Drop for Destination {
     }
 }
 
-/// Queues a PDF and returns the job id.
-pub fn submit_pdf(
+/// Queues a document and returns the job id.
+pub fn submit(
     printer: &str,
     title: &str,
-    pdf: &[u8],
+    format: &CStr,
+    data: &[u8],
     options: &[(&CStr, String)],
 ) -> Result<i32> {
     disable_password_prompt();
@@ -768,7 +769,7 @@ pub fn submit_pdf(
             return Err(Failure::last().into());
         }
 
-        if let Err(failure) = send_document(&printer, job_id, &title, pdf) {
+        if let Err(failure) = send_document(&printer, job_id, &title, format, data) {
             // Do not leave an empty job waiting in the queue.
             ffi::cupsCancelJob2(null_mut(), printer.as_ptr(), job_id, 0);
             return Err(failure.into());
@@ -783,17 +784,18 @@ unsafe fn send_document(
     printer: &CStr,
     job_id: c_int,
     title: &CStr,
-    pdf: &[u8],
+    format: &CStr,
+    data: &[u8],
 ) -> std::result::Result<(), Failure> {
     let mut status = ffi::cupsStartDocument(
         null_mut(),
         printer.as_ptr(),
         job_id,
         title.as_ptr(),
-        c"application/pdf".as_ptr(),
+        format.as_ptr(),
         1,
     );
-    for chunk in pdf.chunks(64 * 1024) {
+    for chunk in data.chunks(64 * 1024) {
         if status != HTTP_CONTINUE {
             break;
         }

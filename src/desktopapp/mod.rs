@@ -2,6 +2,8 @@
 // Drop these `allow`s once both the macOS and Windows backends use them.
 #[allow(dead_code)]
 mod input;
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod pos;
 #[allow(dead_code)]
 mod print_settings;
 
